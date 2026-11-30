@@ -54,7 +54,13 @@ const MOBILE_PRIMARY_ITEMS: NavItem[] = [
 export function AdminLayout() {
   const { user, logout } = useAuth();
   const visibleSidebarItems = React.useMemo(
-    () => SIDEBAR_ITEMS.filter((item) => !item.adminOnly || user?.role === UserRole.ADMIN),
+    () =>
+      SIDEBAR_ITEMS.filter(
+        (item) =>
+          !item.adminOnly ||
+          user?.role === UserRole.ADMIN ||
+          user?.role === UserRole.MANAGER,
+      ),
     [user?.role],
   );
   const { isDark, toggleTheme } = useTheme();

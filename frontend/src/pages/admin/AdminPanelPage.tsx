@@ -117,6 +117,7 @@ function extractList<T>(raw: ApiResponse<T[]> | T[] | { results?: T[]; data?: T[
 
 export function AdminPanelPage() {
   const { user: currentUser } = useAuth();
+  const isAdmin = currentUser?.role === UserRole.ADMIN;
   const queryClient = useQueryClient();
 
   const [activeTab, setActiveTab] = React.useState<AdminTab>('technicians');
@@ -164,7 +165,7 @@ export function AdminPanelPage() {
       });
       return extractList<TicketHistoryRecord>(response.data);
     },
-    enabled: activeTab === 'ticket_history',
+    enabled: isAdmin && activeTab === 'ticket_history',
   });
 
   const auditQuery = useQuery<AuditLogRecord[]>({
@@ -179,7 +180,7 @@ export function AdminPanelPage() {
       });
       return extractList<AuditLogRecord>(response.data);
     },
-    enabled: activeTab === 'audit_logs',
+    enabled: isAdmin && activeTab === 'audit_logs',
   });
 
   const createUserMutation = useMutation({
@@ -255,8 +256,11 @@ export function AdminPanelPage() {
   };
 
   const selectableUsers = React.useMemo(
-    () => (usersQuery.data ?? []).filter((u) => u.id !== currentUser?.id),
-    [usersQuery.data, currentUser?.id],
+    () =>
+      (usersQuery.data ?? []).filter(
+        (u) => u.id !== currentUser?.id && (isAdmin || u.role !== UserRole.ADMIN),
+      ),
+    [usersQuery.data, currentUser?.id, isAdmin],
   );
 
   const allSelectableChecked =
@@ -312,14 +316,14 @@ export function AdminPanelPage() {
         />
       ) as unknown as string,
       cell: (item) => {
-        const isSelf = item.id === currentUser?.id;
+        const isProtected = item.id === currentUser?.id || (!isAdmin && item.role === UserRole.ADMIN);
         return (
           <input
             type="checkbox"
             aria-label={`Selecionar ${item.full_name || item.email}`}
             className="h-4 w-4 rounded border-border accent-primary cursor-pointer disabled:opacity-40"
             checked={selectedUserIds.includes(item.id)}
-            disabled={isSelf}
+            disabled={isProtected}
             onChange={() => toggleSelectUser(item.id)}
           />
         );
@@ -372,16 +376,16 @@ export function AdminPanelPage() {
       key: 'actions',
       header: 'Ações',
       cell: (item) => {
-        const isSelf = item.id === currentUser?.id;
+        const isProtected = item.id === currentUser?.id || (!isAdmin && item.role === UserRole.ADMIN);
         return (
           <div className="flex items-center gap-2">
             <Button
               type="button"
               variant="outline"
               size="sm"
-              disabled={isSelf || toggleActiveMutation.isPending}
+              disabled={isProtected || toggleActiveMutation.isPending}
               onClick={() => void toggleActiveMutation.mutateAsync(item)}
-              title={isSelf ? 'Você não pode desativar a própria conta' : undefined}
+              title={isProtected ? 'Sem permissão para alterar esta conta' : undefined}
             >
               {item.is_active ? (
                 <>
@@ -400,9 +404,9 @@ export function AdminPanelPage() {
               variant="outline"
               size="sm"
               className="text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-950/50"
-              disabled={isSelf || deleteUsersMutation.isPending}
+              disabled={isProtected || deleteUsersMutation.isPending}
               onClick={() => setUsersToDelete([item])}
-              title={isSelf ? 'Você não pode excluir a própria conta' : 'Excluir usuário'}
+              title={isProtected ? 'Sem permissão para excluir esta conta' : 'Excluir usuário'}
             >
               <Trash2 className="h-3.5 w-3.5" />
               Excluir
@@ -549,17 +553,23 @@ export function AdminPanelPage() {
     },
   ];
 
-  const tabs: { id: AdminTab; label: string; icon: typeof Shield }[] = [
-    { id: 'technicians', label: 'Técnicos & Usuários', icon: Wrench },
-    { id: 'ticket_history', label: 'Histórico de Chamados', icon: History },
-    { id: 'audit_logs', label: 'Logs de Auditoria', icon: Activity },
-  ];
+  const tabs: { id: AdminTab; label: string; icon: typeof Shield }[] = isAdmin
+    ? [
+        { id: 'technicians', label: 'Técnicos & Usuários', icon: Wrench },
+        { id: 'ticket_history', label: 'Histórico de Chamados', icon: History },
+        { id: 'audit_logs', label: 'Logs de Auditoria', icon: Activity },
+      ]
+    : [{ id: 'technicians', label: 'Técnicos & Usuários', icon: Wrench }];
 
   return (
     <div className="space-y-5 page-enter">
       <PageHeader
-        title="Painel do Administrador"
-        subtitle="Gerencie técnicos, acompanhe o histórico de chamados e audite logs do sistema"
+        title={isAdmin ? 'Painel do Administrador' : 'Gestão de Técnicos'}
+        subtitle={
+          isAdmin
+            ? 'Gerencie técnicos, acompanhe o histórico de chamados e audite logs do sistema'
+            : 'Cadastre, ative ou remova técnicos e membros da sua organização'
+        }
         actions={
           <Button
             onClick={() => {
@@ -658,7 +668,7 @@ export function AdminPanelPage() {
       )}
 
       {/* Tab 2: Ticket History */}
-      {activeTab === 'ticket_history' && (
+      {isAdmin && activeTab === 'ticket_history' && (
         <div className="space-y-4">
           <Card className="p-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -693,7 +703,7 @@ export function AdminPanelPage() {
       )}
 
       {/* Tab 3: Audit Logs */}
-      {activeTab === 'audit_logs' && (
+      {isAdmin && activeTab === 'audit_logs' && (
         <div className="space-y-4">
           <Card className="p-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
@@ -798,7 +808,7 @@ export function AdminPanelPage() {
                 options={[
                   { value: 'technician', label: 'Técnico' },
                   { value: 'manager', label: 'Gerente' },
-                  { value: 'admin', label: 'Administrador' },
+                  ...(isAdmin ? [{ value: 'admin', label: 'Administrador' }] : []),
                 ]}
                 error={errors.role?.message}
                 {...register('role')}

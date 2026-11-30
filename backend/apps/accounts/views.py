@@ -180,8 +180,16 @@ class UserViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
 
     def get_permissions(self):
         if self.action in ('create', 'update', 'partial_update', 'destroy'):
-            return [IsAdmin(), IsSameOrganization()]
+            return [IsManager(), IsSameOrganization()]
         return [IsAuthenticated(), IsSameOrganization()]
+
+    def perform_destroy(self, instance):
+        actor = self.request.user
+        if not actor.is_superuser and actor.role != User.Role.ADMIN and instance.role == User.Role.ADMIN:
+            from apps.core.exceptions import BusinessRuleException
+
+            raise BusinessRuleException('Apenas administradores podem excluir outro administrador.')
+        super().perform_destroy(instance)
 
     def get_serializer_class(self):
         if self.action in ('create', 'update', 'partial_update'):

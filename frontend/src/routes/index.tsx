@@ -106,7 +106,7 @@ export function AppRoutes() {
           <Route path="vehicles" element={<VehicleListPage />} />
           <Route path="schedule" element={<ScheduleListPage />} />
           <Route path="settings" element={<SettingsPage />} />
-          <Route element={<ProtectedRoute allowedRoles={[UserRole.ADMIN]} />}>
+          <Route element={<ProtectedRoute allowedRoles={[UserRole.ADMIN, UserRole.MANAGER]} />}>
             <Route path="administration" element={<AdminPanelPage />} />
           </Route>
         </Route>
