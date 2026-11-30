@@ -53,19 +53,49 @@ class HealthCheckView(APIView):
 
 
 class ProtectedMediaView(APIView):
-    """Serve private media files only to authenticated organization members.
+    """Serve private media files only to authenticated members of the owning organization.
 
-    - With S3/Supabase Storage (`USE_S3=True`): redirects to a short-lived signed URL.
-    - Behind Nginx (Docker): delegates file streaming via `X-Accel-Redirect` to `/protected-media/`.
-    - Locally without Nginx: streams directly via `FileResponse`.
+    Prevents IDOR by verifying that `file_path` belongs to a record owned by
+    the authenticated user's organization (User.avatar, Organization.logo, or
+    ServiceOrderPhoto.image) before serving or issuing a signed URL.
     """
 
     permission_classes = [IsActiveOrganizationMember]
+
+    @staticmethod
+    def _user_can_access_file(user, normalized_path: str) -> bool:
+        if user.is_superuser:
+            return True
+        org_id = getattr(user, 'organization_id', None)
+        if not org_id:
+            return False
+
+        from django.contrib.auth import get_user_model
+        from apps.organizations.models import Organization
+        from apps.service_orders.models import ServiceOrderPhoto
+
+        UserModel = get_user_model()
+        if UserModel.all_objects.filter(
+            organization_id=org_id, avatar=normalized_path, is_deleted=False
+        ).exists():
+            return True
+        if Organization.all_objects.filter(
+            id=org_id, logo=normalized_path, is_deleted=False
+        ).exists():
+            return True
+        if ServiceOrderPhoto.all_objects.filter(
+            organization_id=org_id, image=normalized_path, is_deleted=False
+        ).exists():
+            return True
+        return False
 
     def get(self, request, file_path: str):
         normalized = posixpath.normpath(file_path).lstrip('/')
         if not normalized or normalized.startswith('..') or '/../' in f'/{normalized}/':
             raise Http404('Arquivo inválido.')
+
+        if not self._user_can_access_file(request.user, normalized):
+            raise Http404('Arquivo não encontrado.')
 
         if getattr(settings, 'USE_S3', False):
             if not default_storage.exists(normalized):

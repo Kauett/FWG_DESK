@@ -69,6 +69,19 @@ class TestSecurityAndWorkflows:
         )
 
     def test_register_cannot_escalate_role_or_hijack_organization(self):
+        # String "false" or missing lgpd_accepted must be rejected strictly
+        bad_res = self.client.post(
+            '/api/v1/auth/register/',
+            {
+                'name': 'Atacante Teste',
+                'email': 'attacker-no-lgpd@evil.com',
+                'password': 'StrongPassword123!',
+                'lgpd_accepted': 'false',
+            },
+            format='json',
+        )
+        assert bad_res.status_code == status.HTTP_400_BAD_REQUEST
+
         res = self.client.post(
             '/api/v1/auth/register/',
             {
@@ -77,6 +90,7 @@ class TestSecurityAndWorkflows:
                 'password': 'StrongPassword123!',
                 'role': 'admin',
                 'organization': str(self.org_b.id),
+                'lgpd_accepted': True,
             },
             format='json',
         )
@@ -284,3 +298,174 @@ class TestSecurityAndWorkflows:
             if line.strip() and not line.strip().startswith(('#', '-r'))
         }
         assert flat_lines == (base_lines | prod_lines)
+
+    def test_patch_cannot_transfer_organization_between_tenants(self):
+        self.client.force_authenticate(user=self.admin_a)
+        res = self.client.patch(
+            f'/api/v1/customers/{self.customer_a.id}/',
+            {'name': 'Cliente Alpha Editado', 'organization': str(self.org_b.id)},
+            format='json',
+        )
+        assert res.status_code == status.HTTP_200_OK
+        self.customer_a.refresh_from_db()
+        assert self.customer_a.organization_id == self.org_a.id
+
+    def test_protected_media_blocks_cross_tenant_idor(self):
+        # Assign an avatar path to admin_a in Org A
+        User.all_objects.filter(id=self.admin_a.id).update(avatar='users/avatars/org_a_secret.png')
+
+        # User from Org B must get 404 (IDOR blocked)
+        self.client.force_authenticate(user=self.admin_b)
+        res = self.client.get('/api/v1/media/users/avatars/org_a_secret.png')
+        assert res.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_audit_masks_new_password_confirm_and_revokes_tokens_on_password_change(self):
+        login_res = self.client.post(
+            '/api/v1/auth/login/',
+            {'email': 'tech@alpha.com', 'password': 'StrongPassword123!'},
+            format='json',
+        )
+        assert login_res.status_code == status.HTTP_200_OK
+        old_refresh = login_res.data['refresh']
+        access = login_res.data['access']
+
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {access}')
+        change_res = self.client.post(
+            '/api/v1/auth/change-password/',
+            {
+                'old_password': 'StrongPassword123!',
+                'new_password': 'NewStrongPassword456!',
+                'new_password_confirm': 'NewStrongPassword456!',
+            },
+            format='json',
+        )
+        assert change_res.status_code == status.HTTP_200_OK
+
+        # Old refresh token must be blacklisted after password change
+        self.client.credentials()
+        refresh_res = self.client.post(
+            '/api/v1/auth/refresh/',
+            {'refresh': old_refresh},
+            format='json',
+        )
+        assert refresh_res.status_code == status.HTTP_401_UNAUTHORIZED
+
+        # AuditLog must mask new_password_confirm
+        log = AuditLog.all_objects.filter(
+            organization=self.org_a,
+            changes__path='/api/v1/auth/change-password/',
+        ).first()
+        assert log is not None
+        assert log.changes['payload']['new_password_confirm'] == '***'
+        assert log.changes['payload']['new_password'] == '***'
+
+    def test_technician_cannot_list_other_users_or_modify_unassigned_ticket(self):
+        other_tech = User.objects.create_user(
+            email='other.tech@alpha.com',
+            password='StrongPassword123!',
+            first_name='Outro',
+            last_name='Tecnico',
+            role=User.Role.TECHNICIAN,
+            organization=self.org_a,
+        )
+        other_ticket = Ticket.objects.create(
+            organization=self.org_a,
+            customer=self.customer_a,
+            assigned_technician=other_tech,
+            created_by=self.admin_a,
+            title='Chamado de outro técnico',
+            description='Descrição do chamado.',
+        )
+
+        self.client.force_authenticate(user=self.tech_a)
+        users_res = self.client.get('/api/v1/users/')
+        assert users_res.status_code == status.HTTP_200_OK
+        returned_user_ids = {u['id'] for u in users_res.data['results']}
+        assert returned_user_ids == {str(self.tech_a.id)}
+
+        # Technician cannot alter status of another technician's ticket
+        status_res = self.client.patch(
+            f'/api/v1/tickets/{other_ticket.id}/status/',
+            {'status': 'completed'},
+            format='json',
+        )
+        assert status_res.status_code == status.HTTP_403_FORBIDDEN
+
+    def test_lgpd_consent_immutability_dsr_execution_and_titular_channel(self):
+        from apps.privacy.models import DataSubjectRequest, PrivacyIncident
+
+        # Self-service channel works for technicians
+        self.client.force_authenticate(user=self.tech_a)
+        my_data = self.client.get('/api/v1/privacy/my-data/')
+        assert my_data.status_code == status.HTTP_200_OK
+        assert my_data.data['subject_email'] == self.tech_a.email
+
+        my_req = self.client.post(
+            '/api/v1/privacy/my-requests/',
+            {'request_type': 'ACCESS', 'description': 'Quero ver meus dados.'},
+            format='json',
+        )
+        assert my_req.status_code == status.HTTP_201_CREATED
+        req_id = my_req.data['id']
+
+        # Admin creates immutable consent and cannot PATCH it directly
+        self.client.force_authenticate(user=self.admin_a)
+        consent_res = self.client.post(
+            '/api/v1/privacy/consents/',
+            {
+                'subject_email': self.customer_a.email or 'cliente@alpha.com',
+                'purpose': 'Comunicações operacionais',
+                'policy_version': '1.0',
+            },
+            format='json',
+        )
+        assert consent_res.status_code == status.HTTP_201_CREATED
+        consent_id = consent_res.data['id']
+        assert self.client.patch(
+            f'/api/v1/privacy/consents/{consent_id}/',
+            {'is_granted': False},
+            format='json',
+        ).status_code == status.HTTP_405_METHOD_NOT_ALLOWED
+
+        # Revocation via dedicated endpoint works
+        revoke_res = self.client.post(f'/api/v1/privacy/consents/{consent_id}/revoke/')
+        assert revoke_res.status_code == status.HTTP_200_OK
+        assert revoke_res.data['is_granted'] is False
+        assert revoke_res.data['revoked_at'] is not None
+
+        # Execute ACCESS DSR
+        exec_access = self.client.post(f'/api/v1/privacy/requests/{req_id}/execute/')
+        assert exec_access.status_code == status.HTTP_200_OK
+        assert exec_access.data['request']['status'] == 'COMPLETED'
+        assert exec_access.data['execution_result']['subject_email'] == self.tech_a.email
+
+        # Execute DELETION DSR -> effectively anonymizes customer
+        self.customer_a.email = 'titular.delete@alpha.com'
+        self.customer_a.save(update_fields=['email'])
+        del_dsr = DataSubjectRequest.objects.create(
+            organization=self.org_a,
+            requester_name='Titular Delete',
+            requester_email='titular.delete@alpha.com',
+            request_type=DataSubjectRequest.RequestType.DELETION,
+        )
+        exec_del = self.client.post(f'/api/v1/privacy/requests/{del_dsr.id}/execute/')
+        assert exec_del.status_code == status.HTTP_200_OK
+        assert exec_del.data['execution_result']['anonymized_customers'] == 1
+        self.customer_a.refresh_from_db()
+        assert self.customer_a.cnpj == ''
+        assert self.customer_a.email.endswith('@anonymized.local')
+
+        # Incident calculates 3-business-day ANPD deadline
+        inc_res = self.client.post(
+            '/api/v1/privacy/incidents/',
+            {
+                'title': 'Teste Incidente',
+                'description': 'Acesso suspeito detectado',
+                'severity': PrivacyIncident.Severity.HIGH,
+                'affected_data_categories': ['email'],
+                'estimated_affected_subjects': 1,
+            },
+            format='json',
+        )
+        assert inc_res.status_code == status.HTTP_201_CREATED
+        assert inc_res.data['anpd_notification_deadline'] is not None

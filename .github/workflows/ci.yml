@@ -56,3 +56,20 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+  security-scan:
+    name: DevSecOps (Trivy SCA & Secrets)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Trivy filesystem vulnerability & secret scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          scanners: 'vuln,secret'
+          severity: 'CRITICAL'
+          exit-code: '0'
+          ignore-unfixed: true

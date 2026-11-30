@@ -95,24 +95,6 @@ class RegisterView(generics.CreateAPIView):
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
 
-        if request.data.get('lgpd_accepted') and user.organization_id:
-            try:
-                from apps.audit.middleware import get_client_ip
-                from apps.privacy.models import ConsentRecord
-
-                ConsentRecord.objects.create(
-                    organization=user.organization,
-                    user=user,
-                    subject_email=user.email,
-                    purpose='Ciência e aceite da Política de Privacidade (LGPD - Lei nº 13.709/2018)',
-                    policy_version='1.0',
-                    is_granted=True,
-                    ip_address=get_client_ip(request),
-                    metadata={'source': 'register_page'},
-                )
-            except Exception:
-                pass
-
         refresh = CustomTokenObtainPairSerializer.get_token(user)
         return Response(
             {
@@ -161,6 +143,16 @@ class ChangePasswordView(generics.GenericAPIView):
         serializer.is_valid(raise_exception=True)
         request.user.set_password(serializer.validated_data['new_password'])
         request.user.save(update_fields=['password', 'updated_at'])
+
+        # Revoke all existing refresh tokens for this user
+        from rest_framework_simplejwt.token_blacklist.models import (
+            BlacklistedToken,
+            OutstandingToken,
+        )
+
+        for token in OutstandingToken.objects.filter(user=request.user):
+            BlacklistedToken.objects.get_or_create(token=token)
+
         return Response({'detail': 'Senha alterada com sucesso.'}, status=status.HTTP_200_OK)
 
 
@@ -179,6 +171,14 @@ class UserViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
     filterset_fields = ['role', 'is_active']
     search_fields = ['email', 'first_name', 'last_name', 'phone']
     ordering_fields = ['first_name', 'last_name', 'email', 'role', 'created_at']
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        user = self.request.user
+        if user.is_superuser or getattr(user, 'role', None) in (User.Role.ADMIN, User.Role.MANAGER):
+            return qs
+        # Technicians only see their own profile to protect colleagues' PII
+        return qs.filter(id=user.id)
 
     def get_permissions(self):
         if self.action in ('create', 'update', 'partial_update', 'destroy'):

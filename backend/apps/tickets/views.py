@@ -11,7 +11,13 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.exceptions import BusinessRuleException, TenantAccessDeniedException
-from apps.core.permissions import IsActiveOrganizationMember, IsAdmin, IsManager, IsSameOrganization
+from apps.core.permissions import (
+    IsActiveOrganizationMember,
+    IsAdmin,
+    IsManager,
+    IsSameOrganization,
+    IsTicketParticipantOrManager,
+)
 from apps.core.views import TenantViewSetMixin
 from apps.teams.models import Team
 
@@ -130,6 +136,12 @@ class TicketViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
     def get_permissions(self):
         if self.action in ('destroy', 'assign'):
             return [IsActiveOrganizationMember(), IsSameOrganization(), IsManager()]
+        if self.action in ('update', 'partial_update', 'transition', 'update_status'):
+            return [
+                IsActiveOrganizationMember(),
+                IsSameOrganization(),
+                IsTicketParticipantOrManager(),
+            ]
         return [IsActiveOrganizationMember(), IsSameOrganization()]
 
     def _record_history(self, ticket, field_changed, old_value, new_value, notes=''):

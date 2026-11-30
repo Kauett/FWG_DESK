@@ -120,3 +120,31 @@ class IsOwnerOrManager(BasePermission):
             'created_by_id',
         )
         return any(getattr(obj, field, None) == user.id for field in owner_fields)
+
+
+class IsTicketParticipantOrManager(BasePermission):
+    """Allow managers/admins full access; restrict technicians to assigned/created/team tickets."""
+
+    message = 'Você só pode modificar chamados atribuídos a você ou à sua equipe.'
+
+    def has_object_permission(self, request, view, obj):
+        user = request.user
+        if not _is_authenticated_active(user):
+            return False
+        if user.is_superuser or getattr(user, 'role', None) in ('admin', 'manager'):
+            return True
+        if request.method in SAFE_METHODS:
+            return True
+        if getattr(obj, 'assigned_technician_id', None) == user.id:
+            return True
+        if getattr(obj, 'created_by_id', None) == user.id:
+            return True
+        team_id = getattr(obj, 'assigned_team_id', None)
+        if team_id:
+            from apps.teams.models import TeamMember
+
+            if TeamMember.all_objects.filter(
+                team_id=team_id, user_id=user.id, is_deleted=False
+            ).exists():
+                return True
+        return False

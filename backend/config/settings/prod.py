@@ -7,7 +7,18 @@ from .base import *  # noqa: F401, F403
 
 DEBUG = False
 
+from django.core.exceptions import ImproperlyConfigured
+
 SECRET_KEY = env('SECRET_KEY', default=None) or env('DJANGO_SECRET_KEY')  # noqa: F405
+if (
+    not SECRET_KEY
+    or len(SECRET_KEY) < 32
+    or 'django-insecure' in SECRET_KEY
+    or 'change-me' in SECRET_KEY
+):
+    raise ImproperlyConfigured(
+        'SECRET_KEY insegura ou padrão detectada em produção. Defina uma chave aleatória forte (>= 32 caracteres).'
+    )
 SIMPLE_JWT['SIGNING_KEY'] = SECRET_KEY  # noqa: F405
 
 ALLOWED_HOSTS = env.list('ALLOWED_HOSTS', default=['.vercel.app', '.vercel.live'])  # noqa: F405

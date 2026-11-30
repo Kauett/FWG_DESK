@@ -6,6 +6,7 @@ from rest_framework import serializers
 from apps.core.serializers import TenantModelSerializer
 
 from .models import ConsentRecord, DataSubjectRequest, PrivacyIncident
+from .services import calculate_anpd_deadline
 
 
 class DataSubjectRequestSerializer(TenantModelSerializer):
@@ -49,8 +50,26 @@ class DataSubjectRequestSerializer(TenantModelSerializer):
         return attrs
 
 
+class SelfServiceDSRSerializer(serializers.ModelSerializer):
+    """Serializer for authenticated data subjects to submit and track their own LGPD requests."""
+
+    class Meta:
+        model = DataSubjectRequest
+        fields = [
+            'id',
+            'request_type',
+            'status',
+            'description',
+            'due_date',
+            'completed_at',
+            'response_notes',
+            'created_at',
+        ]
+        read_only_fields = ['id', 'status', 'due_date', 'completed_at', 'response_notes', 'created_at']
+
+
 class ConsentRecordSerializer(TenantModelSerializer):
-    """Serializer for ConsentRecord tracking."""
+    """Immutable-evidence serializer for ConsentRecord (use /revoke/ to revoke)."""
 
     class Meta:
         model = ConsentRecord
@@ -70,7 +89,15 @@ class ConsentRecordSerializer(TenantModelSerializer):
             'created_at',
             'updated_at',
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
+        read_only_fields = [
+            'id',
+            'is_granted',
+            'granted_at',
+            'revoked_at',
+            'ip_address',
+            'created_at',
+            'updated_at',
+        ]
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -86,13 +113,14 @@ class ConsentRecordSerializer(TenantModelSerializer):
 
 
 class PrivacyIncidentSerializer(TenantModelSerializer):
-    """Serializer for PrivacyIncident reporting and tracking."""
+    """Serializer for PrivacyIncident reporting and ANPD deadline tracking."""
 
     reported_by_name = serializers.CharField(
         source='reported_by.full_name',
         read_only=True,
         default=None,
     )
+    anpd_notification_deadline = serializers.SerializerMethodField()
 
     class Meta:
         model = PrivacyIncident
@@ -104,6 +132,7 @@ class PrivacyIncidentSerializer(TenantModelSerializer):
             'severity',
             'status',
             'detected_at',
+            'anpd_notification_deadline',
             'reported_by',
             'reported_by_name',
             'affected_data_categories',
@@ -115,7 +144,11 @@ class PrivacyIncidentSerializer(TenantModelSerializer):
             'created_at',
             'updated_at',
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'anpd_notification_deadline', 'created_at', 'updated_at']
+
+    def get_anpd_notification_deadline(self, obj):
+        deadline = calculate_anpd_deadline(obj.detected_at)
+        return deadline.isoformat() if deadline else None
 
     def validate_affected_data_categories(self, value):
         if value is None:

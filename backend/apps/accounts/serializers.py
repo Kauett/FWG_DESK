@@ -182,6 +182,7 @@ class RegisterSerializer(serializers.ModelSerializer):
     role = serializers.CharField(read_only=True)
     organization_name = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=255)
     organization_cnpj = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=18)
+    lgpd_accepted = serializers.BooleanField(write_only=True, required=True)
 
     class Meta:
         model = User
@@ -198,8 +199,17 @@ class RegisterSerializer(serializers.ModelSerializer):
             'organization',
             'organization_name',
             'organization_cnpj',
+            'lgpd_accepted',
         ]
         read_only_fields = ['id', 'role', 'organization']
+
+    def validate_lgpd_accepted(self, value):
+        raw = self.initial_data.get('lgpd_accepted')
+        if raw is not True:
+            raise serializers.ValidationError(
+                'É obrigatório confirmar ciência do aviso de privacidade (LGPD) com valor booleano verdadeiro.'
+            )
+        return True
 
     def validate_email(self, value):
         normalized = value.strip().lower()
@@ -258,8 +268,10 @@ class RegisterSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         org_name = validated_data.pop('organization_name', None)
         org_cnpj = validated_data.pop('organization_cnpj', None)
+        validated_data.pop('lgpd_accepted', None)
         password = validated_data.pop('password')
 
+        organization = None
         if org_name:
             organization = Organization.objects.create(
                 name=org_name,
@@ -268,7 +280,30 @@ class RegisterSerializer(serializers.ModelSerializer):
             validated_data['organization'] = organization
             validated_data['role'] = User.Role.ADMIN
 
-        return User.objects.create_user(password=password, **validated_data)
+        user = User.objects.create_user(password=password, **validated_data)
+
+        if organization is not None:
+            from apps.audit.middleware import get_client_ip
+            from apps.privacy.models import ConsentRecord
+
+            request = self.context.get('request')
+            ConsentRecord.objects.create(
+                organization=organization,
+                user=user,
+                subject_email=user.email,
+                purpose='Ciência do Aviso de Privacidade para criação de conta e gestão operacional do Service Desk',
+                policy_version='1.0',
+                is_granted=True,
+                ip_address=get_client_ip(request) if request else None,
+                metadata={
+                    'source': 'api_register',
+                    'notice_id': 'lgpd-privacy-notice-v1',
+                    'legal_basis': 'LGPD Art. 7º, V (Execução de contrato) e ciência do titular',
+                    'user_agent': (request.META.get('HTTP_USER_AGENT', '')[:300] if request else ''),
+                },
+            )
+
+        return user
 
 
 class MeUpdateSerializer(TimeStampedModelSerializer):

@@ -21,10 +21,30 @@ SENSITIVE_KEYS = {
     'password_confirm',
     'old_password',
     'new_password',
+    'new_password_confirm',
     'refresh',
     'refresh_token',
     'access',
     'access_token',
+}
+
+PII_KEYS = {
+    'cnpj',
+    'cpf',
+    'document',
+    'phone',
+    'contact_phone',
+    'requester_phone',
+    'address',
+    'zip_code',
+    'description',
+    'notes',
+    'requester_name',
+    'contact_name',
+    'contact_email',
+    'subject_email',
+    'requester_email',
+    'requester_document',
 }
 
 RESOURCE_LABELS = {
@@ -54,10 +74,16 @@ def get_client_ip(request) -> str | None:
 
 def _sanitize_payload(data):
     if isinstance(data, dict):
-        return {
-            k: ('***' if k.lower() in SENSITIVE_KEYS else _sanitize_payload(v))
-            for k, v in data.items()
-        }
+        sanitized = {}
+        for k, v in data.items():
+            kl = k.lower()
+            if kl in SENSITIVE_KEYS:
+                sanitized[k] = '***'
+            elif kl in PII_KEYS:
+                sanitized[k] = '[REDACTED_PII]'
+            else:
+                sanitized[k] = _sanitize_payload(v)
+        return sanitized
     if isinstance(data, list):
         return [_sanitize_payload(item) for item in data[:20]]
     return data
@@ -155,8 +181,11 @@ class AuditMiddleware:
         changes = {
             'method': request.method,
             'path': request.path,
+            'status_code': getattr(response, 'status_code', None),
         }
         if raw_body is not None:
+            if isinstance(raw_body, dict):
+                changes['fields'] = sorted(raw_body.keys())
             changes['payload'] = _sanitize_payload(raw_body)
 
         AuditLog.objects.create(

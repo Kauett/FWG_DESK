@@ -24,16 +24,25 @@ class TimeStampedModelSerializer(serializers.ModelSerializer):
 class TenantModelSerializer(TimeStampedModelSerializer):
     """Base serializer for multi-tenant models scoped to an Organization."""
 
+    def _is_superuser_request(self) -> bool:
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        return bool(user and user.is_authenticated and user.is_superuser)
+
     def get_fields(self):
         fields = super().get_fields()
         if 'organization' in fields:
             fields['organization'].required = False
             fields['organization'].allow_null = True
+            if not self._is_superuser_request():
+                fields['organization'].read_only = True
         return fields
 
     def to_internal_value(self, data):
         ret = super().to_internal_value(data)
-        if 'organization' not in ret or ret['organization'] is None:
+        if not self._is_superuser_request():
+            ret.pop('organization', None)
+        if self.instance is None and ('organization' not in ret or ret['organization'] is None):
             org = self.get_target_organization(ret)
             if org is not None:
                 ret['organization'] = org

@@ -1,15 +1,38 @@
 import * as React from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { KeyRound, Phone, Save, User as UserIcon } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Download, KeyRound, Phone, Save, ShieldCheck, User as UserIcon } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Select } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/hooks/useAuth';
 import api from '@/lib/axios';
-import { getApiErrorMessage } from '@/lib/utils';
+import { formatDate, getApiErrorMessage } from '@/lib/utils';
 import type { User } from '@/types';
+
+interface MyDsrRecord {
+  id: string;
+  request_type: string;
+  status: string;
+  description: string;
+  due_date?: string | null;
+  response_notes?: string;
+  created_at: string;
+}
+
+const DSR_TYPE_OPTIONS = [
+  { value: 'ACCESS', label: 'Acesso aos dados pessoais' },
+  { value: 'PORTABILITY', label: 'Portabilidade de dados' },
+  { value: 'CORRECTION', label: 'Correção de dados incompletos/inexatos' },
+  { value: 'REVOCATION', label: 'Revogação de consentimento' },
+  { value: 'DELETION', label: 'Eliminação / Anonimização de dados' },
+  { value: 'INFORMATION', label: 'Informação sobre compartilhamento' },
+];
 
 const profileSchema = z.object({
   first_name: z.string().min(2, 'Informe seu nome.'),
@@ -34,12 +57,69 @@ type PasswordFormValues = z.infer<typeof passwordSchema>;
 
 export function AccountSecurityForms() {
   const { user, updateUser } = useAuth();
+  const queryClient = useQueryClient();
   const rawUser = user as (User & { first_name?: string; last_name?: string; full_name?: string }) | null;
 
   const [profileSuccess, setProfileSuccess] = React.useState<string | null>(null);
   const [profileError, setProfileError] = React.useState<string | null>(null);
   const [passwordSuccess, setPasswordSuccess] = React.useState<string | null>(null);
   const [passwordError, setPasswordError] = React.useState<string | null>(null);
+  const [dsrType, setDsrType] = React.useState('ACCESS');
+  const [dsrDescription, setDsrDescription] = React.useState('');
+  const [dsrMsg, setDsrMsg] = React.useState<string | null>(null);
+  const [dsrErr, setDsrErr] = React.useState<string | null>(null);
+  const [dsrSubmitting, setDsrSubmitting] = React.useState(false);
+  const [exportingData, setExportingData] = React.useState(false);
+
+  const myDsrQuery = useQuery<MyDsrRecord[]>({
+    queryKey: ['my-privacy-requests'],
+    queryFn: async () => {
+      const response = await api.get('/privacy/my-requests/');
+      return response.data?.data ?? response.data?.results ?? [];
+    },
+  });
+
+  const handleExportMyData = async () => {
+    setDsrErr(null);
+    setExportingData(true);
+    try {
+      const response = await api.get('/privacy/my-data/');
+      const blob = new Blob([JSON.stringify(response.data, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `meus-dados-lgpd-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setDsrMsg('Arquivo JSON com seus dados pessoais baixado com sucesso (LGPD Art. 18/19).');
+    } catch (error) {
+      setDsrErr(getApiErrorMessage(error, 'Não foi possível exportar seus dados.'));
+    } finally {
+      setExportingData(false);
+    }
+  };
+
+  const handleSubmitDsr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDsrMsg(null);
+    setDsrErr(null);
+    setDsrSubmitting(true);
+    try {
+      await api.post('/privacy/my-requests/', {
+        request_type: dsrType,
+        description: dsrDescription.trim(),
+      });
+      setDsrDescription('');
+      setDsrMsg('Solicitação LGPD registrada com sucesso! Prazo legal de atendimento: até 15 dias.');
+      void queryClient.invalidateQueries({ queryKey: ['my-privacy-requests'] });
+    } catch (error) {
+      setDsrErr(getApiErrorMessage(error, 'Não foi possível registrar a solicitação LGPD.'));
+    } finally {
+      setDsrSubmitting(false);
+    }
+  };
 
   const fallbackParts = (rawUser?.full_name || rawUser?.name || '').trim().split(/\s+/);
 
@@ -199,6 +279,102 @@ export function AccountSecurityForms() {
               Alterar Senha
             </Button>
           </form>
+        </CardContent>
+      </Card>
+
+      <Card className="lg:col-span-2">
+        <CardHeader>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-primary" />
+                Privacidade e Meus Dados (LGPD — Art. 18)
+              </CardTitle>
+              <CardDescription>
+                Exporte imediatamente seus dados pessoais ou abra uma solicitação formal ao controlador
+              </CardDescription>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void handleExportMyData()}
+              isLoading={exportingData}
+            >
+              <Download className="h-4 w-4" />
+              Exportar Meus Dados (JSON)
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {dsrMsg && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300">
+              {dsrMsg}
+            </div>
+          )}
+          {dsrErr && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-800/70 dark:bg-red-950/60 dark:text-red-300">
+              {dsrErr}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmitDsr} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Select
+              label="Tipo de Solicitação"
+              value={dsrType}
+              onChange={(e) => setDsrType(e.target.value)}
+              options={DSR_TYPE_OPTIONS}
+            />
+            <div className="sm:col-span-2">
+              <Textarea
+                label="Detalhes da solicitação (opcional)"
+                rows={2}
+                value={dsrDescription}
+                onChange={(e) => setDsrDescription(e.target.value)}
+                placeholder="Descreva sua solicitação de acesso, correção, revogação ou eliminação..."
+              />
+            </div>
+            <div className="sm:col-span-3 flex justify-end">
+              <Button type="submit" size="sm" isLoading={dsrSubmitting}>
+                Enviar Solicitação LGPD
+              </Button>
+            </div>
+          </form>
+
+          {(myDsrQuery.data?.length ?? 0) > 0 && (
+            <div className="space-y-2 border-t border-border pt-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Minhas Solicitações Registradas
+              </p>
+              <div className="space-y-2">
+                {myDsrQuery.data?.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-col gap-1 rounded-xl border border-border bg-muted/20 p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div>
+                      <p className="font-semibold text-foreground">
+                        {DSR_TYPE_OPTIONS.find((o) => o.value === item.request_type)?.label ||
+                          item.request_type}
+                      </p>
+                      {item.response_notes && (
+                        <p className="text-muted-foreground mt-0.5">{item.response_notes}</p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {item.due_date && (
+                        <span className="text-muted-foreground">
+                          Prazo: {formatDate(item.due_date)}
+                        </span>
+                      )}
+                      <Badge variant={item.status === 'COMPLETED' ? 'success' : 'secondary'}>
+                        {item.status}
+                      </Badge>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>
