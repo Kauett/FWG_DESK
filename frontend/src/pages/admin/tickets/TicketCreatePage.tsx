@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { useAuth } from '@/hooks/useAuth';
 import { useCustomers } from '@/hooks/useCustomers';
 import { useCreateTicket } from '@/hooks/useTickets';
 import api from '@/lib/axios';
@@ -41,6 +42,10 @@ const createTicketSchema = z.object({
 type CreateTicketFormValues = z.infer<typeof createTicketSchema>;
 
 export function TicketCreatePage() {
+  const { user } = useAuth();
+  const isTechnician = user?.role === UserRole.TECHNICIAN;
+  const ticketsBasePath = isTechnician ? '/technician/tickets' : '/admin/tickets';
+
   const navigate = useNavigate();
   const createTicket = useCreateTicket();
   const { data: customersRes } = useCustomers({ per_page: 100 });
@@ -79,7 +84,7 @@ export function TicketCreatePage() {
       title: '',
       category: TicketCategory.MAINTENANCE,
       priority: TicketPriority.MEDIUM,
-      assigned_to_id: '',
+      assigned_to_id: isTechnician && user?.id ? user.id : '',
       team_id: '',
       service_address: '',
       scheduled_at: '',
@@ -125,7 +130,7 @@ export function TicketCreatePage() {
         notes: values.notes || undefined,
       });
 
-      navigate(created?.id ? `/admin/tickets/${created.id}` : '/admin/tickets', {
+      navigate(created?.id ? `${ticketsBasePath}/${created.id}` : ticketsBasePath, {
         replace: true,
       });
     } catch (error) {
@@ -140,7 +145,7 @@ export function TicketCreatePage() {
       <PageHeader
         title="Novo Chamado"
         subtitle="Preencha os dados para abrir uma nova ordem de serviço"
-        backTo="/admin/tickets"
+        backTo={ticketsBasePath}
         backLabel="Voltar para Chamados"
       />
 
@@ -282,7 +287,7 @@ export function TicketCreatePage() {
                 type="button"
                 variant="outline"
                 className="flex-1"
-                onClick={() => navigate('/admin/tickets')}
+                onClick={() => navigate(ticketsBasePath)}
               >
                 Cancelar
               </Button>

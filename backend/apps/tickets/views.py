@@ -33,6 +33,7 @@ class TicketFilter(django_filters.FilterSet):
     created_before = django_filters.DateTimeFilter(field_name='created_at', lookup_expr='lte')
     sla_overdue = django_filters.BooleanFilter(method='filter_sla_overdue')
     protocol = django_filters.CharFilter(field_name='protocol', lookup_expr='icontains')
+    assigned_to_id = django_filters.UUIDFilter(field_name='assigned_technician_id')
 
     class Meta:
         model = Ticket

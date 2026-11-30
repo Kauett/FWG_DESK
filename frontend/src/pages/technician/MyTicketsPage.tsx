@@ -6,6 +6,7 @@ import {
   MapPin,
   Phone,
   Play,
+  Plus,
   RefreshCw,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -90,6 +91,12 @@ export function MyTicketsPage() {
       <PageHeader
         title="Meus Chamados"
         subtitle={`Olá, ${user?.name?.split(' ')[0] || 'Técnico'} — acompanhe suas ordens do dia`}
+        actions={
+          <Button onClick={() => navigate('/technician/tickets/new')}>
+            <Plus className="h-4 w-4" />
+            Novo Chamado
+          </Button>
+        }
       />
 
       {/* Search & Status Tabs */}

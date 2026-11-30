@@ -117,6 +117,7 @@ export function AppRoutes() {
         <Route path="/technician" element={<TechnicianLayout />}>
           <Route index element={<Navigate to="/technician/tickets" replace />} />
           <Route path="tickets" element={<MyTicketsPage />} />
+          <Route path="tickets/new" element={<TicketCreatePage />} />
           <Route path="tickets/:id" element={<TicketExecutionPage />} />
           <Route path="schedule" element={<TechnicianSchedulePage />} />
           <Route path="profile" element={<TechnicianProfilePage />} />
