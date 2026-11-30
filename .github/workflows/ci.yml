@@ -58,14 +58,21 @@ jobs:
         run: npm run build
 
   security-scan:
-    name: DevSecOps (Trivy SCA & Secrets)
+    name: DevSecOps (Trivy SCA & TruffleHog Secrets)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run TruffleHog secret scan
+        uses: trufflesecurity/trufflehog@main
+        with:
+          extra_args: --only-verified
 
       - name: Run Trivy filesystem vulnerability & secret scan
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@master
         with:
           scan-type: 'fs'
           scan-ref: '.'
