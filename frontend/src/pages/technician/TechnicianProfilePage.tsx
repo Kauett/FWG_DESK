@@ -1,5 +1,6 @@
 import { LogOut, Mail, Monitor, Moon, Phone, Sun } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { AccountSecurityForms } from '@/components/shared/AccountSecurityForms';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { Avatar } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
@@ -41,7 +42,9 @@ export function TechnicianProfilePage() {
               {user?.name || 'Técnico'}
             </h2>
             <p className="truncate text-xs text-muted-foreground">
-              {user?.organization?.name || 'FWG Service Desk'}
+              {(user as { organization_name?: string } | null)?.organization_name ||
+                user?.organization?.name ||
+                'FWG Service Desk'}
             </p>
             <Badge variant="outline">
               {user?.role ? USER_ROLE_LABELS[user.role] : 'Técnico de Campo'}
@@ -62,6 +65,8 @@ export function TechnicianProfilePage() {
           )}
         </div>
       </Card>
+
+      <AccountSecurityForms />
 
       <Card>
         <CardHeader className="pb-3">

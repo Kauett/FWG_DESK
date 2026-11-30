@@ -275,6 +275,7 @@ class MeUpdateSerializer(TimeStampedModelSerializer):
     """Serializer for the authenticated user to view and edit their own profile safely."""
 
     full_name = serializers.CharField(read_only=True)
+    name = serializers.CharField(source='full_name', read_only=True)
     organization_name = serializers.CharField(
         source='organization.name',
         read_only=True,
@@ -289,6 +290,7 @@ class MeUpdateSerializer(TimeStampedModelSerializer):
             'first_name',
             'last_name',
             'full_name',
+            'name',
             'phone',
             'role',
             'organization',

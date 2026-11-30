@@ -1,4 +1,5 @@
 import { Building2, Monitor, Moon, Sun, User as UserIcon } from 'lucide-react';
+import { AccountSecurityForms } from '@/components/shared/AccountSecurityForms';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { Avatar } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
@@ -101,6 +102,10 @@ export function SettingsPage() {
             )}
           </CardContent>
         </Card>
+
+        <div className="lg:col-span-2">
+          <AccountSecurityForms />
+        </div>
 
         <Card className="lg:col-span-2">
           <CardHeader>
