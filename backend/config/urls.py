@@ -10,9 +10,16 @@ from drf_spectacular.views import (
     SpectacularRedocView,
     SpectacularSwaggerView,
 )
+from rest_framework.routers import DefaultRouter
+
+from apps.accounts.views import UserViewSet
+
+users_router = DefaultRouter()
+users_router.register(r'users', UserViewSet, basename='api-user')
 
 api_v1_patterns = [
     path('', include('apps.core.urls')),
+    path('', include(users_router.urls)),
     path('auth/', include('apps.accounts.urls')),
     path('organizations/', include('apps.organizations.urls')),
     path('customers/', include('apps.customers.urls')),

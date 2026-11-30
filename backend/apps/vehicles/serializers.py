@@ -35,15 +35,19 @@ class VehicleSerializer(TenantModelSerializer):
         read_only_fields = ['id', 'created_at', 'updated_at']
 
     def to_internal_value(self, data):
-        data_copy = dict(data)
-        if 'status' in data_copy and 'is_available' not in data_copy:
-            data_copy['is_available'] = str(data_copy['status']).upper() in ('AVAILABLE', 'DISPONIVEL', 'TRUE', '1')
+        data_copy = data.copy() if hasattr(data, 'copy') else dict(data)
+        raw_status = data_copy.pop('status', None)
+        if isinstance(raw_status, list):
+            raw_status = raw_status[0] if raw_status else None
+        if raw_status is not None and 'is_available' not in data_copy:
+            data_copy['is_available'] = str(raw_status).upper() in ('AVAILABLE', 'DISPONIVEL', 'TRUE', '1')
         return super().to_internal_value(data_copy)
 
     def validate_plate(self, value):
         return value.strip().upper()
 
     def validate(self, attrs):
+        attrs.pop('status', None)
         attrs = super().validate(attrs)
         org = self.get_target_organization(attrs)
         plate = attrs.get('plate', getattr(self.instance, 'plate', None))

@@ -11,7 +11,7 @@ from .models import Customer
 class CustomerSerializer(TenantModelSerializer):
     """Serializer for tenant-scoped Customer records."""
 
-    document = serializers.CharField(source='cnpj', required=False, allow_blank=True)
+    document = serializers.CharField(source='cnpj', read_only=True)
 
     class Meta:
         model = Customer
@@ -39,9 +39,12 @@ class CustomerSerializer(TenantModelSerializer):
         read_only_fields = ['id', 'created_at', 'updated_at']
 
     def to_internal_value(self, data):
-        data_copy = dict(data)
-        if 'document' in data_copy and 'cnpj' not in data_copy:
-            data_copy['cnpj'] = data_copy['document']
+        data_copy = data.copy() if hasattr(data, 'copy') else dict(data)
+        raw_doc = data_copy.pop('document', None)
+        if isinstance(raw_doc, list):
+            raw_doc = raw_doc[0] if raw_doc else None
+        if raw_doc is not None and not data_copy.get('cnpj'):
+            data_copy['cnpj'] = raw_doc
         return super().to_internal_value(data_copy)
 
     def validate(self, attrs):
