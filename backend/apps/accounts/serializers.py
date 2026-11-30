@@ -18,6 +18,7 @@ class UserSerializer(TimeStampedModelSerializer):
     """Read serializer for user profiles and listings."""
 
     full_name = serializers.CharField(read_only=True)
+    name = serializers.CharField(source='full_name', read_only=True)
     organization_name = serializers.CharField(
         source='organization.name',
         read_only=True,
@@ -32,6 +33,7 @@ class UserSerializer(TimeStampedModelSerializer):
             'first_name',
             'last_name',
             'full_name',
+            'name',
             'phone',
             'role',
             'organization',

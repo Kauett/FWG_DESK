@@ -5,7 +5,7 @@ import django_filters
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import viewsets
 
-from apps.core.permissions import IsActiveOrganizationMember, IsManager, IsSameOrganization
+from apps.core.permissions import IsActiveOrganizationMember, IsAdmin, IsSameOrganization
 from apps.core.views import TenantViewSetMixin
 
 from .models import AuditLog
@@ -33,7 +33,7 @@ class AuditLogViewSet(TenantViewSetMixin, viewsets.ReadOnlyModelViewSet):
 
     queryset = AuditLog.objects.select_related('organization', 'user').all()
     serializer_class = AuditLogSerializer
-    permission_classes = [IsActiveOrganizationMember, IsSameOrganization, IsManager]
+    permission_classes = [IsActiveOrganizationMember, IsSameOrganization, IsAdmin]
     filterset_class = AuditLogFilter
     search_fields = ['model_name', 'object_id', 'user__email', 'ip_address']
     ordering_fields = ['timestamp', 'action', 'model_name']

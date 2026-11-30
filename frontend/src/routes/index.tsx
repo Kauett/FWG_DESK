@@ -4,6 +4,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { AdminLayout } from '@/layouts/AdminLayout';
 import { AuthLayout } from '@/layouts/AuthLayout';
 import { TechnicianLayout } from '@/layouts/TechnicianLayout';
+import { AdminPanelPage } from '@/pages/admin/AdminPanelPage';
 import { DashboardPage } from '@/pages/admin/DashboardPage';
 import { CustomerCreatePage } from '@/pages/admin/customers/CustomerCreatePage';
 import { CustomerListPage } from '@/pages/admin/customers/CustomerListPage';
@@ -105,6 +106,9 @@ export function AppRoutes() {
           <Route path="vehicles" element={<VehicleListPage />} />
           <Route path="schedule" element={<ScheduleListPage />} />
           <Route path="settings" element={<SettingsPage />} />
+          <Route element={<ProtectedRoute allowedRoles={[UserRole.ADMIN]} />}>
+            <Route path="administration" element={<AdminPanelPage />} />
+          </Route>
         </Route>
       </Route>
 

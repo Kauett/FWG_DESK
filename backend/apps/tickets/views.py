@@ -11,7 +11,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.exceptions import BusinessRuleException, TenantAccessDeniedException
-from apps.core.permissions import IsActiveOrganizationMember, IsManager, IsSameOrganization
+from apps.core.permissions import IsActiveOrganizationMember, IsAdmin, IsManager, IsSameOrganization
 from apps.core.views import TenantViewSetMixin
 from apps.teams.models import Team
 
@@ -326,10 +326,11 @@ class TicketViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
     retrieve=extend_schema(tags=['Tickets'], summary='Detalhar entrada de histórico de chamado'),
 )
 class TicketHistoryViewSet(TenantViewSetMixin, viewsets.ReadOnlyModelViewSet):
-    """Read-only ViewSet for TicketHistory records."""
+    """Read-only ViewSet for TicketHistory records (restricted to admins)."""
 
     queryset = TicketHistory.objects.select_related('ticket', 'changed_by', 'organization').all()
     serializer_class = TicketHistorySerializer
+    permission_classes = [IsActiveOrganizationMember, IsSameOrganization, IsAdmin]
     filterset_fields = ['ticket', 'changed_by', 'field_changed']
     search_fields = ['ticket__protocol', 'field_changed', 'notes']
     ordering_fields = ['created_at']

@@ -11,7 +11,7 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
-from apps.core.permissions import IsManager, IsSameOrganization
+from apps.core.permissions import IsAdmin, IsManager, IsSameOrganization
 from apps.core.views import TenantViewSetMixin
 
 from .serializers import (
@@ -162,7 +162,7 @@ class UserViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
 
     def get_permissions(self):
         if self.action in ('create', 'update', 'partial_update', 'destroy'):
-            return [IsManager(), IsSameOrganization()]
+            return [IsAdmin(), IsSameOrganization()]
         return [IsAuthenticated(), IsSameOrganization()]
 
     def get_serializer_class(self):

@@ -9,6 +9,7 @@ import {
   Menu,
   Moon,
   Settings,
+  Shield,
   Sun,
   Ticket,
   Truck,
@@ -23,11 +24,13 @@ import { useAuth } from '@/hooks/useAuth';
 import { useTheme } from '@/hooks/useTheme';
 import { STORAGE_KEYS, USER_ROLE_LABELS } from '@/lib/constants';
 import { cn } from '@/lib/utils';
+import { UserRole } from '@/types';
 
 interface NavItem {
   label: string;
   to: string;
   icon: typeof LayoutDashboard;
+  adminOnly?: boolean;
 }
 
 const SIDEBAR_ITEMS: NavItem[] = [
@@ -37,6 +40,7 @@ const SIDEBAR_ITEMS: NavItem[] = [
   { label: 'Equipes', to: '/admin/teams', icon: UsersRound },
   { label: 'Veículos', to: '/admin/vehicles', icon: Truck },
   { label: 'Agenda', to: '/admin/schedule', icon: Calendar },
+  { label: 'Administração', to: '/admin/administration', icon: Shield, adminOnly: true },
   { label: 'Configurações', to: '/admin/settings', icon: Settings },
 ];
 
@@ -49,6 +53,10 @@ const MOBILE_PRIMARY_ITEMS: NavItem[] = [
 
 export function AdminLayout() {
   const { user, logout } = useAuth();
+  const visibleSidebarItems = React.useMemo(
+    () => SIDEBAR_ITEMS.filter((item) => !item.adminOnly || user?.role === UserRole.ADMIN),
+    [user?.role],
+  );
   const { isDark, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
@@ -163,7 +171,7 @@ export function AdminLayout() {
 
         {/* Navigation links */}
         <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-          {SIDEBAR_ITEMS.map((item) => {
+          {visibleSidebarItems.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink
@@ -400,7 +408,7 @@ export function AdminLayout() {
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
-              {SIDEBAR_ITEMS.map((item) => {
+              {visibleSidebarItems.map((item) => {
                 const Icon = item.icon;
                 return (
                   <NavLink
