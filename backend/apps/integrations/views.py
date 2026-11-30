@@ -20,6 +20,7 @@ from .models import (
     IntegrationLog,
     NotificationPreference,
     WhatsAppMessage,
+    WhatsAppConnection,
 )
 from .serializers import (
     IntegrationConfigureSerializer,
@@ -27,6 +28,7 @@ from .serializers import (
     IntegrationSerializer,
     NotificationPreferenceSerializer,
     WhatsAppMessageSerializer,
+    WhatsAppConnectionSerializer,
     WhatsAppTestSendSerializer,
 )
 from .services import (
@@ -227,6 +229,37 @@ class IntegrationViewSet(
             dry_run=serializer.validated_data.get('dry_run', True),
         )
         return Response(WhatsAppMessageSerializer(msg, context={'request': request}).data)
+
+
+
+class WhatsAppConnectionViewSet(TenantViewSetMixin, viewsets.ReadOnlyModelViewSet):
+    """Expose only the authenticated technician's WhatsApp connections; managers can audit the tenant."""
+
+    queryset = WhatsAppConnection.objects.select_related('organization', 'user').all()
+    serializer_class = WhatsAppConnectionSerializer
+    permission_classes = [IsActiveOrganizationMember, IsSameOrganization]
+    filterset_fields = ['status']
+    search_fields = ['display_phone_number', 'verified_name', 'user__email']
+    ordering_fields = ['created_at', 'connected_at']
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        user = self.request.user
+        if user.is_superuser or getattr(user, 'role', None) in ('admin', 'manager'):
+            return queryset
+        return queryset.filter(user=user)
+
+    @extend_schema(tags=['Integrations'], summary='Desconectar o WhatsApp do técnico')
+    @action(detail=True, methods=['post'], url_path='disconnect')
+    def disconnect(self, request, pk=None):
+        connection = self.get_object()
+        connection.access_token_encrypted = ''
+        connection.status = WhatsAppConnection.Status.DISCONNECTED
+        connection.last_error = ''
+        connection.save(update_fields=[
+            'access_token_encrypted', 'status', 'last_error', 'updated_at'
+        ])
+        return Response(WhatsAppConnectionSerializer(connection, context={'request': request}).data)
 
 
 class IntegrationLogViewSet(TenantViewSetMixin, viewsets.ReadOnlyModelViewSet):
