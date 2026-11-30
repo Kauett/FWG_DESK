@@ -469,3 +469,130 @@ class TestSecurityAndWorkflows:
         )
         assert inc_res.status_code == status.HTTP_201_CREATED
         assert inc_res.data['anpd_notification_deadline'] is not None
+
+    def test_service_order_photo_strips_exif_and_protects_media(self):
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        # Create a JPEG containing fake EXIF metadata (Camera Make / GPS Info tag)
+        img = Image.new('RGB', (40, 40), color=(220, 38, 38))
+        exif = img.getexif()
+        exif[271] = 'FakePhoneMaker'  # Make
+        exif[272] = 'SecretCameraModel'  # Model
+        buf = io.BytesIO()
+        img.save(buf, format='JPEG', exif=exif)
+        raw_bytes = buf.getvalue()
+
+        # Verify source bytes actually contain EXIF before upload
+        with Image.open(io.BytesIO(raw_bytes)) as before_img:
+            assert len(before_img.getexif()) >= 2
+
+        ticket = Ticket.objects.create(
+            organization=self.org_a,
+            customer=self.customer_a,
+            title='Manutenção de Câmera',
+            description='Troca de fonte 12V',
+            assigned_technician=self.tech_a,
+            created_by=self.admin_a,
+        )
+
+        # Technician creates ServiceOrder without passing technician explicitly
+        self.client.force_authenticate(user=self.tech_a)
+        so_res = self.client.post(
+            '/api/v1/service-orders/',
+            {'ticket': str(ticket.id)},
+            format='json',
+        )
+        assert so_res.status_code == status.HTTP_201_CREATED
+        so_id = so_res.data['id']
+
+        # Upload photo with EXIF
+        upload_file = SimpleUploadedFile('evidence.jpg', raw_bytes, content_type='image/jpeg')
+        photo_res = self.client.post(
+            f'/api/v1/service-orders/{so_id}/upload-photo/',
+            {'image': upload_file, 'caption': 'Painel finalizado'},
+            format='multipart',
+        )
+        assert photo_res.status_code == status.HTTP_201_CREATED
+        photo_id = photo_res.data['id']
+        assert '/api/v1/media/' in photo_res.data['image']
+        assert '/api/v1/media/' in photo_res.data['image_url']
+
+        # Download via ProtectedMediaView and verify EXIF was stripped
+        media_path = photo_res.data['image_url'].split('/api/v1/media/', 1)[1]
+        dl_res = self.client.get(f'/api/v1/media/{media_path}')
+        assert dl_res.status_code == status.HTTP_200_OK
+        content = b''.join(dl_res.streaming_content) if hasattr(dl_res, 'streaming_content') else dl_res.content
+        with Image.open(io.BytesIO(content)) as after_img:
+            assert len(after_img.getexif()) == 0
+
+        # Other organization cannot access the photo
+        self.client.force_authenticate(user=self.admin_b)
+        assert self.client.get(f'/api/v1/media/{media_path}').status_code == status.HTTP_404_NOT_FOUND
+
+        # Invalid file upload is rejected with 400
+        self.client.force_authenticate(user=self.tech_a)
+        bad_file = SimpleUploadedFile('malware.txt', b'not an image', content_type='text/plain')
+        bad_res = self.client.post(
+            f'/api/v1/service-orders/{so_id}/upload-photo/',
+            {'image': bad_file},
+            format='multipart',
+        )
+        assert bad_res.status_code == status.HTTP_400_BAD_REQUEST
+
+        # Technician can delete their own uploaded photo
+        del_res = self.client.delete(f'/api/v1/service-orders/{so_id}/photos/{photo_id}/')
+        assert del_res.status_code == status.HTTP_204_NO_CONTENT
+
+    def test_team_member_and_vehicle_management(self):
+        from apps.teams.models import Team
+        from apps.vehicles.models import Vehicle
+
+        self.client.force_authenticate(user=self.admin_a)
+        team = Team.objects.create(
+            organization=self.org_a,
+            name='Equipe Zona Sul',
+            region='Zona Sul',
+        )
+        vehicle = Vehicle.objects.create(
+            organization=self.org_a,
+            plate='ABC1D23',
+            brand='Fiat',
+            model='Fiorino',
+            year=2024,
+        )
+
+        # Add technician as leader
+        add_res = self.client.post(
+            f'/api/v1/teams/{team.id}/add-member/',
+            {'user': str(self.tech_a.id), 'is_leader': True},
+            format='json',
+        )
+        assert add_res.status_code == status.HTTP_201_CREATED
+        assert add_res.data['is_leader'] is True
+
+        # Assign vehicle to team
+        veh_res = self.client.patch(
+            f'/api/v1/vehicles/{vehicle.id}/',
+            {'team': str(team.id)},
+            format='json',
+        )
+        assert veh_res.status_code == status.HTTP_200_OK
+
+        # Retrieve team -> shows member and vehicle
+        team_res = self.client.get(f'/api/v1/teams/{team.id}/')
+        assert team_res.status_code == status.HTTP_200_OK
+        assert team_res.data['members_count'] == 1
+        assert len(team_res.data['vehicles']) == 1
+        assert team_res.data['vehicles'][0]['plate'] == 'ABC1D23'
+
+        # Remove member
+        rem_res = self.client.post(
+            f'/api/v1/teams/{team.id}/remove-member/',
+            {'user': str(self.tech_a.id)},
+            format='json',
+        )
+        assert rem_res.status_code == status.HTTP_204_NO_CONTENT
+        team_after = self.client.get(f'/api/v1/teams/{team.id}/')
+        assert team_after.data['members_count'] == 0

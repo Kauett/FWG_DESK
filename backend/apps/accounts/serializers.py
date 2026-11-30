@@ -8,6 +8,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
+from apps.core.media_utils import validate_and_strip_image_metadata
 from apps.core.serializers import TenantModelSerializer, TimeStampedModelSerializer
 from apps.organizations.models import Organization
 
@@ -85,6 +86,11 @@ class UserCreateUpdateSerializer(TenantModelSerializer):
         if qs.exists():
             raise serializers.ValidationError('Já existe um usuário cadastrado com este e-mail.')
         return normalized
+
+    def validate_avatar(self, value):
+        if value:
+            return validate_and_strip_image_metadata(value)
+        return value
 
     def validate_password(self, value):
         validate_password(value, self.instance)
@@ -346,6 +352,11 @@ class MeUpdateSerializer(TimeStampedModelSerializer):
             'created_at',
             'updated_at',
         ]
+
+    def validate_avatar(self, value):
+        if value:
+            return validate_and_strip_image_metadata(value)
+        return value
 
 
 class ChangePasswordSerializer(serializers.Serializer):

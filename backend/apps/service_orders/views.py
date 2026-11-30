@@ -10,6 +10,7 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
 from apps.core.exceptions import BusinessRuleException
+from apps.core.media_utils import build_protected_media_url
 from apps.core.permissions import (
     IsActiveOrganizationMember,
     IsManager,
@@ -18,6 +19,7 @@ from apps.core.permissions import (
 )
 from apps.core.views import TenantViewSetMixin
 from apps.scheduling.models import Schedule
+from apps.teams.models import TeamMember
 from apps.tickets.models import Ticket, TicketHistory
 
 from .models import ServiceOrder, ServiceOrderPhoto
@@ -27,6 +29,27 @@ from .serializers import (
     ServiceOrderPhotoUploadSerializer,
     ServiceOrderSerializer,
 )
+
+
+class IsServiceOrderParticipantOrManager(IsOwnerOrManager):
+    """Allow managers/admins, the OS technician, or the ticket's assigned technician/team."""
+
+    def has_object_permission(self, request, view, obj):
+        if super().has_object_permission(request, view, obj):
+            return True
+        user = request.user
+        ticket = getattr(obj, 'ticket', None)
+        if ticket is None:
+            return False
+        if ticket.assigned_technician_id == user.id or ticket.created_by_id == user.id:
+            return True
+        if ticket.assigned_team_id:
+            return TeamMember.all_objects.filter(
+                team_id=ticket.assigned_team_id,
+                user_id=user.id,
+                is_deleted=False,
+            ).exists()
+        return False
 
 
 class ServiceOrderFilter(django_filters.FilterSet):
@@ -74,9 +97,33 @@ class ServiceOrderViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
     def get_permissions(self):
         if self.action == 'destroy':
             return [IsActiveOrganizationMember(), IsSameOrganization(), IsManager()]
-        if self.action in ('update', 'partial_update', 'start', 'complete', 'cancel', 'upload_photo'):
-            return [IsActiveOrganizationMember(), IsSameOrganization(), IsOwnerOrManager()]
+        if self.action in (
+            'update',
+            'partial_update',
+            'start',
+            'complete',
+            'cancel',
+            'upload_photo',
+            'delete_photo',
+        ):
+            return [
+                IsActiveOrganizationMember(),
+                IsSameOrganization(),
+                IsServiceOrderParticipantOrManager(),
+            ]
         return [IsActiveOrganizationMember(), IsSameOrganization()]
+
+    def perform_create(self, serializer):
+        extra = {}
+        if 'technician' not in serializer.validated_data:
+            extra['technician'] = self.request.user
+        user = self.request.user
+        explicit_org = serializer.validated_data.get('organization')
+        if explicit_org is not None and user.is_superuser:
+            serializer.save(**extra)
+            return
+        org = self.get_organization()
+        serializer.save(organization=org, **extra)
 
     @extend_schema(
         tags=['Service Orders'],
@@ -222,7 +269,7 @@ class ServiceOrderViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
             uploaded_by=request.user,
         )
 
-        photo_url = request.build_absolute_uri(photo.image.url)
+        photo_url = build_protected_media_url(request, photo.image)
         photos_list = list(service_order.photos or [])
         photos_list.append({'id': str(photo.id), 'url': photo_url, 'caption': photo.caption})
         service_order.photos = photos_list
@@ -232,3 +279,30 @@ class ServiceOrderViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
             ServiceOrderPhotoSerializer(photo, context={'request': request}).data,
             status=status.HTTP_201_CREATED,
         )
+
+    @extend_schema(
+        tags=['Service Orders'],
+        summary='Remover foto da ordem de serviço',
+        responses={204: None},
+    )
+    @action(
+        detail=True,
+        methods=['delete'],
+        url_path=r'photos/(?P<photo_id>[^/.]+)',
+    )
+    def delete_photo(self, request, pk=None, photo_id=None):
+        service_order = self.get_object()
+        photo = service_order.photo_files.filter(id=photo_id).first()
+        if photo is None:
+            return Response(
+                {'detail': 'Foto não encontrada nesta ordem de serviço.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        photo.delete()
+        photos_list = [
+            item for item in (service_order.photos or [])
+            if str(item.get('id')) != str(photo_id)
+        ]
+        service_order.photos = photos_list
+        service_order.save(update_fields=['photos', 'updated_at'])
+        return Response(status=status.HTTP_204_NO_CONTENT)

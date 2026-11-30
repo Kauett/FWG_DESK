@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Camera,
   CheckCircle2,
   ExternalLink,
   MapPin,
@@ -9,7 +11,9 @@ import {
   Phone,
   Play,
   Save,
+  ShieldCheck,
   Trash2,
+  Upload,
   Wrench,
 } from 'lucide-react';
 import { useFieldArray, useForm } from 'react-hook-form';
@@ -18,9 +22,10 @@ import { z } from 'zod';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { PriorityBadge } from '@/components/shared/PriorityBadge';
+import { ProtectedImage } from '@/components/shared/ProtectedImage';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { PageLoading } from '@/components/ui/loading';
 import { Select } from '@/components/ui/select';
@@ -30,8 +35,9 @@ import {
   useUpdateTicket,
   useUpdateTicketStatus,
 } from '@/hooks/useTickets';
+import api from '@/lib/axios';
 import { formatPhone, getApiErrorMessage } from '@/lib/utils';
-import { TicketStatus } from '@/types';
+import { TicketStatus, type ApiResponse, type ServiceOrder } from '@/types';
 
 const materialSchema = z.object({
   name: z.string().min(1, 'Informe o nome do material.'),
@@ -50,6 +56,7 @@ type ExecutionFormValues = z.infer<typeof executionSchema>;
 export function TicketExecutionPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const { data: ticket, isLoading, isError, refetch } = useTicket(id);
   const updateTicket = useUpdateTicket();
@@ -61,6 +68,92 @@ export function TicketExecutionPage() {
   } | null>(null);
   const [finishDialogOpen, setFinishDialogOpen] = React.useState(false);
   const [pendingValues, setPendingValues] = React.useState<ExecutionFormValues | null>(null);
+  const [photoCaption, setPhotoCaption] = React.useState('');
+  const [selectedFile, setSelectedFile] = React.useState<File | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
+
+  const { data: serviceOrder } = useQuery<ServiceOrder | null>({
+    queryKey: ['service-order', 'by-ticket', id],
+    enabled: Boolean(id),
+    queryFn: async () => {
+      const response = await api.get<ApiResponse<ServiceOrder[]> | { results?: ServiceOrder[] } | ServiceOrder[]>(
+        '/service-orders/',
+        { params: { ticket: id, page_size: 1 } },
+      );
+      const list = Array.isArray(response.data)
+        ? response.data
+        : 'data' in response.data && Array.isArray(response.data.data)
+          ? response.data.data
+          : 'results' in response.data && Array.isArray(response.data.results)
+            ? response.data.results
+            : [];
+      return list[0] ?? null;
+    },
+  });
+
+  const ensureServiceOrder = React.useCallback(async (): Promise<ServiceOrder> => {
+    if (serviceOrder) return serviceOrder;
+    const response = await api.post<ServiceOrder>('/service-orders/', {
+      ticket: id,
+    });
+    void queryClient.invalidateQueries({ queryKey: ['service-order', 'by-ticket', id] });
+    return response.data;
+  }, [serviceOrder, id, queryClient]);
+
+  const uploadPhotoMutation = useMutation({
+    mutationFn: async ({ file, caption }: { file: File; caption: string }) => {
+      const order = await ensureServiceOrder();
+      const formData = new FormData();
+      formData.append('image', file);
+      if (caption.trim()) {
+        formData.append('caption', caption.trim());
+      }
+      const response = await api.post(
+        `/service-orders/${order.id}/upload-photo/`,
+        formData,
+        { headers: { 'Content-Type': 'multipart/form-data' } },
+      );
+      return response.data;
+    },
+    onSuccess: () => {
+      setSelectedFile(null);
+      setPhotoCaption('');
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      setFeedback({
+        type: 'success',
+        message: 'Foto enviada e metadados EXIF/GPS removidos com segurança.',
+      });
+      void queryClient.invalidateQueries({ queryKey: ['service-order', 'by-ticket', id] });
+    },
+    onError: (error) => {
+      setFeedback({
+        type: 'error',
+        message: getApiErrorMessage(error, 'Erro ao enviar foto da ordem de serviço.'),
+      });
+    },
+  });
+
+  const deletePhotoMutation = useMutation({
+    mutationFn: async (photoId: string) => {
+      if (!serviceOrder) return;
+      await api.delete(`/service-orders/${serviceOrder.id}/photos/${photoId}/`);
+    },
+    onSuccess: () => {
+      setFeedback({
+        type: 'success',
+        message: 'Foto removida da ordem de serviço.',
+      });
+      void queryClient.invalidateQueries({ queryKey: ['service-order', 'by-ticket', id] });
+    },
+    onError: (error) => {
+      setFeedback({
+        type: 'error',
+        message: getApiErrorMessage(error, 'Não foi possível remover a foto.'),
+      });
+    },
+  });
 
   const {
     register,
@@ -420,6 +513,120 @@ export function TicketExecutionPage() {
                   )}
                 </div>
               ))
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Photographic Evidence (Service Order) */}
+        <Card>
+          <CardHeader className="pb-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Camera className="h-4 w-4 text-primary" />
+                <CardTitle>Evidências Fotográficas</CardTitle>
+              </div>
+              {serviceOrder?.order_number && (
+                <span className="font-mono text-xs text-muted-foreground">
+                  {serviceOrder.order_number}
+                </span>
+              )}
+            </div>
+            <CardDescription className="flex items-center gap-1.5 text-xs">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+              JPG, PNG ou WEBP (máx. 10 MB). Metadados EXIF/GPS são removidos automaticamente no servidor.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {!isCompleted && (
+              <div className="rounded-xl border border-border bg-muted/20 p-3 space-y-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="so-photo-input"
+                      className="block text-xs font-medium text-foreground"
+                    >
+                      Selecionar foto
+                    </label>
+                    <input
+                      ref={fileInputRef}
+                      id="so-photo-input"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] ?? null;
+                        setSelectedFile(file);
+                      }}
+                      className="block w-full text-xs text-muted-foreground file:mr-3 file:rounded-lg file:border-0 file:bg-primary/10 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-primary hover:file:bg-primary/20 cursor-pointer"
+                    />
+                  </div>
+                  <Input
+                    label="Legenda (opcional)"
+                    placeholder="Ex: Quadro elétrico após manutenção"
+                    value={photoCaption}
+                    onChange={(e) => setPhotoCaption(e.target.value)}
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={!selectedFile}
+                    isLoading={uploadPhotoMutation.isPending}
+                    onClick={() => {
+                      if (!selectedFile) return;
+                      uploadPhotoMutation.mutate({
+                        file: selectedFile,
+                        caption: photoCaption,
+                      });
+                    }}
+                  >
+                    <Upload className="h-4 w-4" />
+                    Enviar Foto
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {!serviceOrder?.photo_files || serviceOrder.photo_files.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
+                Nenhuma foto anexada a este atendimento.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {serviceOrder.photo_files.map((photo) => {
+                  const photoSrc = photo.image_url || photo.image;
+                  return (
+                    <div
+                      key={photo.id}
+                      className="group relative overflow-hidden rounded-xl border border-border bg-card"
+                    >
+                      <ProtectedImage
+                        src={photoSrc}
+                        alt={photo.caption || 'Evidência da ordem de serviço'}
+                        className="h-40 w-full object-cover"
+                      />
+                      <div className="flex items-center justify-between gap-2 p-2.5">
+                        <p className="truncate text-xs text-foreground">
+                          {photo.caption || 'Sem legenda'}
+                        </p>
+                        {!isCompleted && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Remover foto"
+                            disabled={deletePhotoMutation.isPending}
+                            onClick={() => deletePhotoMutation.mutate(photo.id)}
+                            className="h-7 w-7 shrink-0 text-muted-foreground hover:text-red-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </CardContent>
         </Card>

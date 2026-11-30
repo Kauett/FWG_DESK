@@ -3,6 +3,7 @@ Serializers for Organization management.
 """
 from rest_framework import serializers
 
+from apps.core.media_utils import validate_and_strip_image_metadata
 from apps.core.serializers import TimeStampedModelSerializer
 
 from .models import Organization
@@ -30,6 +31,11 @@ class OrganizationSerializer(TimeStampedModelSerializer):
             'updated_at',
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def validate_logo(self, value):
+        if value:
+            return validate_and_strip_image_metadata(value)
+        return value
 
     def validate_settings(self, value):
         if value is None:

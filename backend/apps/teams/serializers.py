@@ -67,10 +67,11 @@ class TeamMemberActionSerializer(serializers.Serializer):
 
 
 class TeamSerializer(TenantModelSerializer):
-    """Serializer for Team with nested members summary."""
+    """Serializer for Team with nested members and vehicles summary."""
 
     members = TeamMemberSerializer(many=True, read_only=True)
     members_count = serializers.SerializerMethodField()
+    vehicles = serializers.SerializerMethodField()
 
     class Meta:
         model = Team
@@ -83,6 +84,7 @@ class TeamSerializer(TenantModelSerializer):
             'is_active',
             'members_count',
             'members',
+            'vehicles',
             'created_at',
             'updated_at',
         ]
@@ -90,6 +92,19 @@ class TeamSerializer(TenantModelSerializer):
 
     def get_members_count(self, obj) -> int:
         return obj.members.filter(is_deleted=False).count()
+
+    def get_vehicles(self, obj) -> list[dict]:
+        return [
+            {
+                'id': str(v.id),
+                'plate': v.plate,
+                'brand': v.brand,
+                'model': v.model,
+                'year': v.year,
+                'is_available': v.is_available,
+            }
+            for v in obj.vehicles.filter(is_deleted=False)
+        ]
 
     def validate(self, attrs):
         attrs = super().validate(attrs)

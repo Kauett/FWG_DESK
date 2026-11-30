@@ -29,7 +29,7 @@ from .serializers import TeamMemberActionSerializer, TeamMemberSerializer, TeamS
 class TeamViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
     """CRUD ViewSet for technical teams."""
 
-    queryset = Team.objects.select_related('organization').prefetch_related('members__user').all()
+    queryset = Team.objects.select_related('organization').prefetch_related('members__user', 'vehicles').all()
     serializer_class = TeamSerializer
     permission_classes = [
         IsActiveOrganizationMember,

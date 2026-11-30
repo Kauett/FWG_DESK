@@ -3,6 +3,7 @@ Serializers for ServiceOrder and ServiceOrderPhoto.
 """
 from rest_framework import serializers
 
+from apps.core.media_utils import build_protected_media_url, validate_and_strip_image_metadata
 from apps.core.serializers import TenantModelSerializer
 
 from .models import ServiceOrder, ServiceOrderPhoto
@@ -16,6 +17,7 @@ class ServiceOrderPhotoSerializer(TenantModelSerializer):
         read_only=True,
         default=None,
     )
+    image_url = serializers.SerializerMethodField()
 
     class Meta:
         model = ServiceOrderPhoto
@@ -24,6 +26,7 @@ class ServiceOrderPhotoSerializer(TenantModelSerializer):
             'organization',
             'service_order',
             'image',
+            'image_url',
             'caption',
             'uploaded_by',
             'uploaded_by_name',
@@ -31,6 +34,16 @@ class ServiceOrderPhotoSerializer(TenantModelSerializer):
             'updated_at',
         ]
         read_only_fields = ['id', 'service_order', 'uploaded_by', 'created_at', 'updated_at']
+
+    def get_image_url(self, obj) -> str | None:
+        return build_protected_media_url(self.context.get('request'), obj.image)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        protected_url = self.get_image_url(instance)
+        if protected_url:
+            data['image'] = protected_url
+        return data
 
 
 class ServiceOrderSerializer(TenantModelSerializer):
@@ -67,6 +80,9 @@ class ServiceOrderSerializer(TenantModelSerializer):
             'updated_at',
         ]
         read_only_fields = ['id', 'order_number', 'created_at', 'updated_at']
+        extra_kwargs = {
+            'technician': {'required': False},
+        }
 
     def validate_photos(self, value):
         if value is None:
@@ -119,7 +135,10 @@ class ServiceOrderCompleteSerializer(serializers.Serializer):
 
 
 class ServiceOrderPhotoUploadSerializer(serializers.Serializer):
-    """Input serializer for uploading a photo to a ServiceOrder."""
+    """Input serializer for uploading a photo to a ServiceOrder (with EXIF/GPS stripping)."""
 
-    image = serializers.ImageField()
-    caption = serializers.CharField(required=False, allow_blank=True, default='')
+    image = serializers.FileField()
+    caption = serializers.CharField(required=False, allow_blank=True, default='', max_length=255)
+
+    def validate_image(self, value):
+        return validate_and_strip_image_metadata(value)

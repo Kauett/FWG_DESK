@@ -123,22 +123,41 @@ export interface Customer {
 
 export interface TeamMember {
   id: string;
-  team_id: string;
-  user_id: string;
-  user?: User;
+  team?: string;
+  team_id?: string;
+  team_name?: string;
+  user?: string | User;
+  user_id?: string;
+  user_name?: string;
+  user_email?: string;
+  user_role?: string;
   role_in_team?: string;
   is_leader: boolean;
-  joined_at: string;
+  joined_at?: string;
+  created_at?: string;
+}
+
+export interface TeamVehicleSummary {
+  id: string;
+  plate: string;
+  brand: string;
+  model: string;
+  year: number;
+  is_available: boolean;
 }
 
 export interface Team {
   id: string;
-  organization_id: string;
+  organization_id?: string;
+  organization?: string;
   name: string;
+  region?: string;
   description?: string;
   color?: string;
   specialty?: string;
   members: TeamMember[];
+  members_count?: number;
+  vehicles?: TeamVehicleSummary[];
   active_tickets_count?: number;
   is_active: boolean;
   created_at: string;
@@ -236,15 +255,31 @@ export interface Schedule {
   updated_at: string;
 }
 
+export interface ServiceOrderPhoto {
+  id: string;
+  service_order: string;
+  image: string;
+  image_url?: string | null;
+  caption?: string;
+  uploaded_by?: string | null;
+  uploaded_by_name?: string | null;
+  created_at: string;
+}
+
 export interface ServiceOrder {
   id: string;
-  code: string;
-  organization_id: string;
-  ticket_id: string;
-  ticket?: Ticket;
-  technician_id: string;
-  technician?: User;
-  status: ServiceOrderStatus;
+  code?: string;
+  order_number?: string;
+  organization_id?: string;
+  organization?: string;
+  ticket_id?: string;
+  ticket?: string | Ticket;
+  ticket_protocol?: string;
+  customer_name?: string;
+  technician_id?: string;
+  technician?: string | User;
+  technician_name?: string;
+  status: ServiceOrderStatus | string;
   checklist?: Array<{
     id: string;
     label: string;
@@ -252,9 +287,14 @@ export interface ServiceOrder {
   }>;
   diagnosis?: string;
   solution?: string;
+  materials_used?: string;
   materials?: MaterialUsed[];
-  customer_signature?: string;
+  customer_signature?: string | boolean;
+  customer_signer_name?: string;
+  photos?: Array<{ id: string; url: string; caption?: string }>;
+  photo_files?: ServiceOrderPhoto[];
   started_at?: string | null;
+  completed_at?: string | null;
   finished_at?: string | null;
   created_at: string;
   updated_at: string;
