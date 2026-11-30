@@ -1,10 +1,16 @@
 """
 Core views and multi-tenant viewset mixin.
 """
+import mimetypes
+import posixpath
 import uuid
+from pathlib import Path
 
+from django.conf import settings
+from django.core.files.storage import default_storage
 from django.db import connections
 from django.db.utils import OperationalError
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseRedirect
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.permissions import AllowAny
@@ -44,6 +50,41 @@ class HealthCheckView(APIView):
             {'status': overall, 'database': db_status},
             status=http_status,
         )
+
+
+class ProtectedMediaView(APIView):
+    """Serve private media files only to authenticated organization members.
+
+    - With S3/Supabase Storage (`USE_S3=True`): redirects to a short-lived signed URL.
+    - Behind Nginx (Docker): delegates file streaming via `X-Accel-Redirect` to `/protected-media/`.
+    - Locally without Nginx: streams directly via `FileResponse`.
+    """
+
+    permission_classes = [IsActiveOrganizationMember]
+
+    def get(self, request, file_path: str):
+        normalized = posixpath.normpath(file_path).lstrip('/')
+        if not normalized or normalized.startswith('..') or '/../' in f'/{normalized}/':
+            raise Http404('Arquivo inválido.')
+
+        if getattr(settings, 'USE_S3', False):
+            if not default_storage.exists(normalized):
+                raise Http404('Arquivo não encontrado.')
+            return HttpResponseRedirect(default_storage.url(normalized))
+
+        media_root = Path(settings.MEDIA_ROOT).resolve()
+        target_path = (media_root / normalized).resolve()
+        if not str(target_path).startswith(str(media_root)) or not target_path.is_file():
+            raise Http404('Arquivo não encontrado.')
+
+        content_type, _ = mimetypes.guess_type(str(target_path))
+        if request.META.get('HTTP_X_REAL_IP') or request.META.get('HTTP_X_FORWARDED_FOR'):
+            response = HttpResponse(content_type=content_type or 'application/octet-stream')
+            response['X-Accel-Redirect'] = f'/protected-media/{normalized}'
+            response['Cache-Control'] = 'private, max-age=3600'
+            return response
+
+        return FileResponse(open(target_path, 'rb'), content_type=content_type or 'application/octet-stream')
 
 
 class TenantViewSetMixin:

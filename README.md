@@ -1,56 +1,61 @@
 # FWG Service Desk
 
-Sistema de Service Desk composto por backend em Django, frontend em Vite, banco de dados PostgreSQL, Redis para cache/Celery e Nginx como reverse proxy, totalmente containerizado com Docker Compose.
+Sistema de Service Desk e Field Service Management composto por **backend em Django 5 / Django REST Framework**, **frontend em React 18 + TypeScript + Vite + Tailwind CSS**, banco de dados **PostgreSQL**, **Redis + Celery** para tarefas assíncronas e **Nginx** como reverse proxy para desenvolvimento local containerizado.
 
-## Arquitetura e Serviços
+---
 
-| Serviço | Imagem / Build | Porta Host | Descrição |
+## Arquitetura Oficial de Produção vs. Desenvolvimento Local
+
+| Ambiente | Arquitetura | Documentação |
+| --- | --- | --- |
+| **Produção (oficial)** | **Vercel** (Frontend React/TypeScript + Backend Django serverless) + **Supabase** (PostgreSQL com Transaction Pooler + RLS + Storage privado S3 com URLs assinadas) | [DEPLOY.md](DEPLOY.md) |
+| **Desenvolvimento Local** | **Docker Compose** (Django com hot reload, Celery Worker & Beat, React/TypeScript/Vite HMR, PostgreSQL 16, Redis 7 e Nginx com mídia protegida) | Este `README.md` |
+
+---
+
+## Serviços no Ambiente Local (`docker-compose.yml`)
+
+| Serviço | Imagem / Build | Exposição | Descrição |
 | --- | --- | --- | --- |
-| `nginx` | `./nginx/Dockerfile` (`nginx:alpine`) | `80` | Reverse proxy principal (`/`, `/api/`, `/admin/`, `/static/`, `/media/`) |
-| `frontend` | `./frontend/Dockerfile` | `5173` | Servidor de desenvolvimento Vite com hot reload |
-| `backend` | `./backend/Dockerfile` | `8000` | API Django com hot reload e arquivos estáticos/mídia |
-| `db` | `postgres:16` | `5432` | Banco de dados PostgreSQL com volume nomeado (`fwg_postgres_data`) |
-| `redis` | `redis:7-alpine` | `6379` | Cache e broker Celery (configurado **sem persistência**) |
+| `nginx` | `./nginx/Dockerfile` (`nginx:alpine`) | Porta host `80` | Único ponto de entrada HTTP (`/`, `/api/`, `/admin/`, `/static/`, `/nginx-health`) |
+| `frontend` | `./frontend/Dockerfile` | Rede interna (`5173`) | Aplicação **React 18 + TypeScript** via Vite dev server com HMR |
+| `backend` | `./backend/Dockerfile` | Rede interna (`8000`) | API **Django 5 / DRF** iniciada com `gunicorn --reload` (hot reload) |
+| `celery-worker` | `./backend/Dockerfile` | Rede interna | Worker Celery processando tarefas assíncronas via Redis |
+| `celery-beat` | `./backend/Dockerfile` | Rede interna | Agendador Celery Beat para tarefas periódicas |
+| `db` | `postgres:16` | Rede interna (`5432`) | PostgreSQL com volume persistente (`fwg_postgres_data`), **sem porta exposta no host** |
+| `redis` | `redis:7-alpine` | Rede interna (`6379`) | Cache e broker Celery em memória (`--save "" --appendonly no`), **sem porta exposta no host** |
 
-### Roteamento do Reverse Proxy (`nginx`)
+### Roteamento e Segurança no Nginx
 
-- `http://localhost/` → Frontend (Vite dev server com suporte a WebSocket/HMR)
+- `http://localhost/` → Frontend React + TypeScript (Vite HMR)
 - `http://localhost/api/` → Backend Django API
 - `http://localhost/admin/` → Django Admin
 - `http://localhost/ws/` → WebSockets do Backend
 - `http://localhost/static/` → Arquivos estáticos coletados (`/var/www/static/`)
-- `http://localhost/media/` → Arquivos de mídia enviados (`/var/www/media/`)
+- `http://localhost/media/` → **Bloqueado (`403`)** — arquivos enviados por usuários nunca são servidos publicamente. Downloads autenticados passam por `GET /api/v1/media/<caminho>`, que valida o usuário/organização e entrega o arquivo via `X-Accel-Redirect` (`/protected-media/` `internal`) no Docker ou URL temporária assinada do Supabase Storage (`USE_S3=True`) em produção.
 - `http://localhost/nginx-health` → Endpoint de healthcheck do Nginx
 
-## Pré-requisitos
+---
 
-- [Docker](https://docs.docker.com/get-docker/) (24.0+)
-- [Docker Compose](https://docs.docker.com/compose/install/) (v2+)
+## Dependências Python
+
+- `backend/requirements/base.txt`, `dev.txt` e `prod.txt` organizam as dependências por ambiente (usados pelo Docker e pelo CI).
+- `backend/requirements.txt` é a versão achatada (sem `-r` aninhado) exigida pelo builder Python da Vercel.
+- A sincronia entre `backend/requirements.txt` e `backend/requirements/{base,prod}.txt` é **validada automaticamente nos testes do CI** (`.github/workflows/ci.yml`).
+
+---
+
+## Pré-requisitos (Desenvolvimento Local)
+
+- [Docker](https://docs.docker.com/get-docker/) (24.0+) e Docker Compose (v2+)
 - Git
-
-> **Nota:** O `docker-compose.yml` espera a existência dos Dockerfiles e códigos-fonte em `backend/Dockerfile` e `frontend/Dockerfile`.
-
-## Estrutura do Projeto
-
-```text
-FWG_DESK/
-├── .env.example          # Modelo de variáveis de ambiente
-├── .gitignore            # Regras de ignore (Python, Node, Docker, IDE, OS)
-├── docker-compose.yml    # Orquestração dos serviços, volumes, networks e healthchecks
-├── README.md             # Documentação do projeto
-├── nginx/
-│   ├── Dockerfile        # Imagem baseada em nginx:alpine
-│   └── nginx.conf        # Configuração de reverse proxy
-├── backend/              # Aplicação Django (Dockerfile + código-fonte)
-└── frontend/             # Aplicação Vite (Dockerfile + código-fonte)
-```
 
 ## Configuração Inicial
 
-1. **Clone o repositório** e acesse a pasta raiz do projeto:
+1. **Clone o repositório** e acesse a pasta raiz:
 
    ```bash
-   git clone <url-do-repositorio>
+   git clone https://github.com/Kauett/FWG_DESK.git
    cd FWG_DESK
    ```
 
@@ -66,70 +71,39 @@ FWG_DESK/
    Copy-Item .env.example .env
    ```
 
-3. **Revise as variáveis de ambiente no `.env`**, especialmente:
-   - `DJANGO_SECRET_KEY`: defina uma chave secreta forte e única.
-   - `JWT_SIGNING_KEY`: defina uma chave segura para assinatura de tokens JWT.
-   - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`: credenciais do banco PostgreSQL.
-   - `DATABASE_URL`: mantenha alinhada com as credenciais do PostgreSQL definidas acima.
+3. **Revise as variáveis de ambiente no `.env`**, especialmente `DJANGO_SECRET_KEY`, `JWT_SIGNING_KEY`, `POSTGRES_*` e `DATABASE_URL`.
 
 ## Executando com Docker
 
-### 1. Construir e iniciar todos os serviços
-
 ```bash
+# Construir e iniciar todos os serviços (inclui backend --reload, celery-worker e celery-beat)
 docker compose up --build -d
-```
 
-Para acompanhar os logs em tempo real:
-
-```bash
-docker compose logs -f
-```
-
-### 2. Executar migrações e setup inicial do Django
-
-Com os containers saudáveis (`docker compose ps`), execute as migrações do banco de dados, colete os arquivos estáticos e crie um superusuário:
-
-```bash
+# Aplicar migrações, coletar estáticos e criar superusuário
 docker compose exec backend python manage.py migrate
 docker compose exec backend python manage.py collectstatic --noinput
 docker compose exec backend python manage.py createsuperuser
 ```
 
-### 3. Acessar a aplicação
-
-- **Aplicação (via Nginx):** `http://localhost/`
-- **API (via Nginx):** `http://localhost/api/`
-- **Django Admin (via Nginx):** `http://localhost/admin/`
-- **Frontend direto (Vite):** `http://localhost:5173/`
-- **Backend direto (Django):** `http://localhost:8000/`
-
-## Volumes, Rede e Persistência
-
-- **Rede compartilhada:** Todos os serviços se comunicam pela rede bridge `fwg_network`.
-- **PostgreSQL (`fwg_postgres_data`):** Volume nomeado persistente em `/var/lib/postgresql/data`.
-- **Static & Media (`fwg_static_volume`, `fwg_media_volume`):** Volumes compartilhados entre `backend` (leitura/escrita) e `nginx` (somente leitura).
-- **Hot Reload:** `./backend` é montado em `/app` no serviço `backend` e `./frontend` em `/app` no serviço `frontend` (preservando `/app/node_modules` em volume anônimo).
-- **Redis sem persistência:** Iniciado com `redis-server --save "" --appendonly no`, atuando exclusivamente em memória para cache e filas do Celery.
+Acesse a aplicação em `http://localhost/` (via Nginx).
 
 ## Comandos Úteis
 
 ```bash
-# Verificar status e healthchecks dos containers
+# Status e logs dos containers
 docker compose ps
+docker compose logs -f
+
+# Rodar testes automatizados do backend
+docker compose exec backend pytest
 
 # Parar os containers mantendo os volumes
 docker compose down
 
-# Parar os containers e REMOVER volumes (apaga dados do banco)
-docker compose down -v
-
-# Reconstruir um serviço específico (ex.: nginx ou backend)
-docker compose up -d --build nginx
-
-# Acessar shell do backend / frontend / PostgreSQL / Redis
+# Acessar shell do backend / PostgreSQL / Redis (via rede interna)
 docker compose exec backend bash
-docker compose exec frontend sh
 docker compose exec db psql -U fwg_user -d fwg_desk
 docker compose exec redis redis-cli
 ```
+
+Para publicar em produção (Supabase + Vercel), siga o guia oficial em **[DEPLOY.md](DEPLOY.md)**.

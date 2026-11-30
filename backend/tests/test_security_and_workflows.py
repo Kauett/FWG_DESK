@@ -253,3 +253,34 @@ class TestSecurityAndWorkflows:
         assert status_res.status_code == status.HTTP_200_OK
         assert status_res.data['status'] == 'completed'
         assert status_res.data['completed_at'] is not None
+
+    def test_protected_media_requires_authentication_and_blocks_traversal(self):
+        # Unauthenticated request is rejected
+        anon_res = self.client.get('/api/v1/media/users/avatars/test.png')
+        assert anon_res.status_code == status.HTTP_401_UNAUTHORIZED
+
+        # Authenticated path traversal attempt returns 404
+        self.client.force_authenticate(user=self.admin_a)
+        traversal_res = self.client.get('/api/v1/media/../../manage.py')
+        assert traversal_res.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_requirements_txt_in_sync_with_prod_requirements(self):
+        from pathlib import Path
+
+        backend_dir = Path(__file__).resolve().parent.parent
+        base_lines = {
+            line.strip()
+            for line in (backend_dir / 'requirements' / 'base.txt').read_text().splitlines()
+            if line.strip() and not line.strip().startswith(('#', '-r'))
+        }
+        prod_lines = {
+            line.strip()
+            for line in (backend_dir / 'requirements' / 'prod.txt').read_text().splitlines()
+            if line.strip() and not line.strip().startswith(('#', '-r'))
+        }
+        flat_lines = {
+            line.strip()
+            for line in (backend_dir / 'requirements.txt').read_text().splitlines()
+            if line.strip() and not line.strip().startswith(('#', '-r'))
+        }
+        assert flat_lines == (base_lines | prod_lines)
