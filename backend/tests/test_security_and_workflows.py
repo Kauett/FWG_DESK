@@ -596,3 +596,87 @@ class TestSecurityAndWorkflows:
         assert rem_res.status_code == status.HTTP_204_NO_CONTENT
         team_after = self.client.get(f'/api/v1/teams/{team.id}/')
         assert team_after.data['members_count'] == 0
+
+    def test_integrations_configure_encrypt_test_and_disconnect(self):
+        # Technician cannot access integrations
+        self.client.force_authenticate(user=self.tech_a)
+        assert self.client.get('/api/v1/integrations/').status_code == status.HTTP_403_FORBIDDEN
+
+        # Admin lists integrations -> auto-provisions GOOGLE_CALENDAR and WHATSAPP_CLOUD
+        self.client.force_authenticate(user=self.admin_a)
+        list_res = self.client.get('/api/v1/integrations/')
+        assert list_res.status_code == status.HTTP_200_OK
+        items = list_res.data['results']
+        providers = {item['provider']: item for item in items}
+        assert 'GOOGLE_CALENDAR' in providers
+        assert 'WHATSAPP_CLOUD' in providers
+
+        gc_id = providers['GOOGLE_CALENDAR']['id']
+        cfg_res = self.client.post(
+            f'/api/v1/integrations/{gc_id}/configure/',
+            {
+                'config': {'calendar_id': 'primary', 'sync_mode': 'central_only'},
+                'credentials': {'client_id': 'test-client-id.apps.googleusercontent.com'},
+                'is_enabled': True,
+            },
+            format='json',
+        )
+        assert cfg_res.status_code == status.HTTP_200_OK
+        assert cfg_res.data['has_credentials'] is True
+        assert 'credentials_encrypted' not in cfg_res.data
+        assert 'test-client-id' not in str(cfg_res.data)
+
+        oauth_res = self.client.get(f'/api/v1/integrations/{gc_id}/google-oauth-url/')
+        assert oauth_res.status_code == status.HTTP_200_OK
+        assert 'accounts.google.com/o/oauth2/v2/auth' in oauth_res.data['authorize_url']
+
+        test_res = self.client.post(f'/api/v1/integrations/{gc_id}/test/')
+        assert test_res.status_code == status.HTTP_200_OK
+        assert test_res.data['ok'] is True
+        assert test_res.data['integration']['status'] == 'CONNECTED'
+
+        # Tenant isolation: org B cannot access org A integration
+        self.client.force_authenticate(user=self.admin_b)
+        assert self.client.get(f'/api/v1/integrations/{gc_id}/').status_code == status.HTTP_404_NOT_FOUND
+
+        # Disconnect clears credentials
+        self.client.force_authenticate(user=self.admin_a)
+        disc_res = self.client.post(f'/api/v1/integrations/{gc_id}/disconnect/')
+        assert disc_res.status_code == status.HTTP_200_OK
+        assert disc_res.data['status'] == 'DISCONNECTED'
+        assert disc_res.data['has_credentials'] is False
+
+    def test_whatsapp_integration_respects_lgpd_opt_out(self):
+        from apps.integrations.models import Integration, NotificationPreference, WhatsAppMessage
+        from apps.integrations.services import WhatsAppCloudService
+
+        self.client.force_authenticate(user=self.admin_a)
+        list_res = self.client.get('/api/v1/integrations/')
+        wa = next(i for i in list_res.data['results'] if i['provider'] == 'WHATSAPP_CLOUD')
+
+        # Dry-run test send works
+        send_res = self.client.post(
+            f'/api/v1/integrations/{wa["id"]}/send-test-whatsapp/',
+            {'recipient_phone': '11999998888', 'template_name': 'fwg_ticket_update', 'dry_run': True},
+            format='json',
+        )
+        assert send_res.status_code == status.HTTP_200_OK
+        assert send_res.data['status'] == WhatsAppMessage.Status.SENT
+        assert send_res.data['recipient_phone'] == '5511999998888'
+
+        # Opt-out blocks WhatsApp delivery
+        NotificationPreference.objects.create(
+            organization=self.org_a,
+            customer=self.customer_a,
+            whatsapp_enabled=False,
+        )
+        integration_obj = Integration.objects.get(id=wa['id'])
+        blocked = WhatsAppCloudService.send_template_message(
+            integration=integration_obj,
+            recipient_phone='11999998888',
+            template_name='fwg_ticket_update',
+            customer=self.customer_a,
+            dry_run=True,
+        )
+        assert blocked.status == WhatsAppMessage.Status.FAILED
+        assert 'opt-out' in blocked.error_message.lower()

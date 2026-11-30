@@ -1,4 +1,6 @@
-import { Building2, Monitor, Moon, Sun, User as UserIcon } from 'lucide-react';
+import * as React from 'react';
+import { Building2, Monitor, Moon, Plug, Settings, Sun, User as UserIcon } from 'lucide-react';
+import { IntegrationsSettingsPanel } from '@/components/settings/IntegrationsSettingsPanel';
 import { AccountSecurityForms } from '@/components/shared/AccountSecurityForms';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { Avatar } from '@/components/ui/avatar';
@@ -8,10 +10,16 @@ import { useAuth } from '@/hooks/useAuth';
 import { useTheme } from '@/hooks/useTheme';
 import { USER_ROLE_LABELS } from '@/lib/constants';
 import { cn, formatPhone } from '@/lib/utils';
+import { UserRole } from '@/types';
+
+type SettingsTab = 'general' | 'integrations';
 
 export function SettingsPage() {
   const { user } = useAuth();
   const { theme, setTheme } = useTheme();
+  const [activeTab, setActiveTab] = React.useState<SettingsTab>('general');
+  const canManageIntegrations =
+    user?.role === UserRole.ADMIN || user?.role === UserRole.MANAGER;
 
   const themeOptions = [
     { id: 'light' as const, label: 'Claro', icon: Sun },
@@ -23,10 +31,44 @@ export function SettingsPage() {
     <div className="space-y-5 page-enter">
       <PageHeader
         title="Configurações"
-        subtitle="Preferências da conta, aparência e dados da organização"
+        subtitle="Preferências da conta, aparência, organização e integrações externas"
       />
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+      {canManageIntegrations && (
+        <div className="flex flex-wrap gap-2 border-b border-border pb-3">
+          <button
+            type="button"
+            onClick={() => setActiveTab('general')}
+            className={cn(
+              'inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition-all',
+              activeTab === 'general'
+                ? 'bg-primary text-white shadow-sm shadow-primary/25'
+                : 'bg-card text-muted-foreground border border-border hover:bg-accent hover:text-foreground',
+            )}
+          >
+            <Settings className="h-4 w-4" />
+            Geral & Segurança
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('integrations')}
+            className={cn(
+              'inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition-all',
+              activeTab === 'integrations'
+                ? 'bg-primary text-white shadow-sm shadow-primary/25'
+                : 'bg-card text-muted-foreground border border-border hover:bg-accent hover:text-foreground',
+            )}
+          >
+            <Plug className="h-4 w-4" />
+            Integrações
+          </button>
+        </div>
+      )}
+
+      {activeTab === 'integrations' && canManageIntegrations ? (
+        <IntegrationsSettingsPanel />
+      ) : (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
@@ -139,7 +181,8 @@ export function SettingsPage() {
             </div>
           </CardContent>
         </Card>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

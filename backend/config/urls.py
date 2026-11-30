@@ -32,6 +32,7 @@ api_v1_patterns = [
     path('notifications/', include('apps.notifications.urls')),
     path('audit/', include('apps.audit.urls')),
     path('privacy/', include('apps.privacy.urls')),
+    path('integrations/', include('apps.integrations.urls')),
 ]
 
 urlpatterns = [
