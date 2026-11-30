@@ -7,6 +7,7 @@ from .models import (
     IntegrationLog,
     NotificationPreference,
     WhatsAppMessage,
+    WhatsAppConnection,
 )
 
 
@@ -43,3 +44,11 @@ class NotificationPreferenceAdmin(admin.ModelAdmin):
 class IntegrationLogAdmin(admin.ModelAdmin):
     list_display = ('integration', 'event_type', 'level', 'created_at')
     list_filter = ('level', 'event_type')
+
+
+@admin.register(WhatsAppConnection)
+class WhatsAppConnectionAdmin(admin.ModelAdmin):
+    list_display = ('display_phone_number', 'user', 'organization', 'status', 'connected_at')
+    list_filter = ('status', 'organization')
+    search_fields = ('display_phone_number', 'phone_number_id', 'user__email')
+    readonly_fields = ('access_token_encrypted',)
