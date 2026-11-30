@@ -6,6 +6,7 @@ import {
   History,
   Lock,
   Mail,
+  Pencil,
   Phone,
   Plus,
   RefreshCw,
@@ -108,6 +109,22 @@ const createTechnicianSchema = z.object({
 
 type CreateTechnicianValues = z.infer<typeof createTechnicianSchema>;
 
+const editTechnicianSchema = z.object({
+  first_name: z.string().min(2, 'Informe o nome.'),
+  last_name: z.string().optional(),
+  email: z.string().min(1, 'Informe o e-mail.').email('E-mail inválido.'),
+  phone: z.string().optional(),
+  role: z.enum(['technician', 'manager', 'admin']),
+  password: z
+    .string()
+    .optional()
+    .refine((val) => !val || val.length >= 8, {
+      message: 'A nova senha deve ter no mínimo 8 caracteres.',
+    }),
+});
+
+type EditTechnicianValues = z.infer<typeof editTechnicianSchema>;
+
 function extractList<T>(raw: ApiResponse<T[]> | T[] | { results?: T[]; data?: T[] }): T[] {
   if (Array.isArray(raw)) return raw;
   if ('data' in raw && Array.isArray(raw.data)) return raw.data;
@@ -130,6 +147,8 @@ export function AdminPanelPage() {
   const [successMsg, setSuccessMsg] = React.useState<string | null>(null);
   const [selectedUserIds, setSelectedUserIds] = React.useState<string[]>([]);
   const [usersToDelete, setUsersToDelete] = React.useState<AdminUserRecord[]>([]);
+  const [editingUser, setEditingUser] = React.useState<AdminUserRecord | null>(null);
+  const [editError, setEditError] = React.useState<string | null>(null);
 
   // Ticket history state
   const [historySearch, setHistorySearch] = React.useState('');
@@ -211,6 +230,65 @@ export function AdminPanelPage() {
       });
     },
   });
+
+  const updateUserMutation = useMutation({
+    mutationFn: async ({ id, values }: { id: string; values: EditTechnicianValues }) => {
+      const payload: Record<string, unknown> = {
+        first_name: values.first_name.trim(),
+        last_name: (values.last_name || '').trim(),
+        email: values.email.trim().toLowerCase(),
+        phone: (values.phone || '').trim(),
+        role: values.role,
+      };
+      if (values.password && values.password.trim()) {
+        payload.password = values.password.trim();
+      }
+      const response = await api.patch(`/users/${id}`, payload);
+      return response.data;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+      void queryClient.invalidateQueries({ queryKey: ['users'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin-audit-logs'] });
+      setEditingUser(null);
+      setSuccessMsg('Dados do técnico/usuário atualizados com sucesso!');
+    },
+  });
+
+  const {
+    register: registerEdit,
+    handleSubmit: handleEditSubmit,
+    reset: resetEdit,
+    formState: { errors: editErrors },
+  } = useForm<EditTechnicianValues>({
+    resolver: zodResolver(editTechnicianSchema),
+  });
+
+  const openEditDialog = (target: AdminUserRecord) => {
+    setEditError(null);
+    setSuccessMsg(null);
+    setEditingUser(target);
+    const fullName = target.full_name || target.name || '';
+    const [fallbackFirst, ...fallbackRest] = fullName.trim().split(/\s+/);
+    resetEdit({
+      first_name: target.first_name || fallbackFirst || '',
+      last_name: target.last_name || fallbackRest.join(' '),
+      email: target.email,
+      phone: target.phone || '',
+      role: (target.role === 'admin' || target.role === 'manager' ? target.role : 'technician'),
+      password: '',
+    });
+  };
+
+  const onEditSubmit = async (values: EditTechnicianValues) => {
+    if (!editingUser) return;
+    setEditError(null);
+    try {
+      await updateUserMutation.mutateAsync({ id: editingUser.id, values });
+    } catch (error) {
+      setEditError(getApiErrorMessage(error, 'Não foi possível atualizar o usuário.'));
+    }
+  };
 
   const toggleActiveMutation = useMutation({
     mutationFn: async (target: AdminUserRecord) => {
@@ -379,6 +457,17 @@ export function AdminPanelPage() {
         const isProtected = item.id === currentUser?.id || (!isAdmin && item.role === UserRole.ADMIN);
         return (
           <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isProtected}
+              onClick={() => openEditDialog(item)}
+              title={isProtected ? 'Sem permissão para editar esta conta' : 'Editar usuário'}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              Editar
+            </Button>
             <Button
               type="button"
               variant="outline"
@@ -841,6 +930,100 @@ export function AdminPanelPage() {
           </form>
         </DialogContent>
       </Dialog>
+      {/* Modal: Edit Technician / User */}
+      <Dialog
+        open={Boolean(editingUser)}
+        onOpenChange={(open) => {
+          if (!open) setEditingUser(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Pencil className="h-5 w-5 text-primary" />
+              Editar Técnico / Usuário
+            </DialogTitle>
+            <DialogDescription>
+              Atualize os dados do membro. Deixe a senha em branco para manter a atual.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleEditSubmit(onEditSubmit)} className="space-y-3.5" noValidate>
+            {editError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-800/70 dark:bg-red-950/60 dark:text-red-300">
+                {editError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Input
+                label="Nome"
+                required
+                leftIcon={<UserIcon className="h-4 w-4" />}
+                error={editErrors.first_name?.message}
+                {...registerEdit('first_name')}
+              />
+              <Input
+                label="Sobrenome"
+                error={editErrors.last_name?.message}
+                {...registerEdit('last_name')}
+              />
+            </div>
+
+            <Input
+              label="E-mail de acesso"
+              type="email"
+              required
+              leftIcon={<Mail className="h-4 w-4" />}
+              error={editErrors.email?.message}
+              {...registerEdit('email')}
+            />
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Input
+                label="Telefone / WhatsApp"
+                type="tel"
+                leftIcon={<Phone className="h-4 w-4" />}
+                error={editErrors.phone?.message}
+                {...registerEdit('phone')}
+              />
+              <Select
+                label="Cargo"
+                options={[
+                  { value: 'technician', label: 'Técnico' },
+                  { value: 'manager', label: 'Gerente' },
+                  ...(isAdmin ? [{ value: 'admin', label: 'Administrador' }] : []),
+                ]}
+                error={editErrors.role?.message}
+                {...registerEdit('role')}
+              />
+            </div>
+
+            <Input
+              label="Nova senha (opcional)"
+              type="password"
+              placeholder="Deixe em branco para manter a atual"
+              leftIcon={<Lock className="h-4 w-4" />}
+              error={editErrors.password?.message}
+              {...registerEdit('password')}
+            />
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEditingUser(null)}
+              >
+                Cancelar
+              </Button>
+              <Button type="submit" isLoading={updateUserMutation.isPending}>
+                Salvar alterações
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
       {/* Confirm Delete Technician(s) */}
       <ConfirmDialog
         open={usersToDelete.length > 0}
