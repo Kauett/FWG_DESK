@@ -43,12 +43,16 @@ class TicketHistorySerializer(TenantModelSerializer):
 class TicketSerializer(TenantModelSerializer):
     """Serializer for Ticket CRUD with multi-tenant relationship and status workflow validation."""
 
+    code = serializers.CharField(source='protocol', read_only=True)
+    customer_id = serializers.UUIDField(source='customer.id', read_only=True)
     customer_name = serializers.CharField(source='customer.name', read_only=True)
+    team_id = serializers.UUIDField(source='assigned_team.id', read_only=True, default=None)
     assigned_team_name = serializers.CharField(
         source='assigned_team.name',
         read_only=True,
         default=None,
     )
+    assigned_to_id = serializers.UUIDField(source='assigned_technician.id', read_only=True, default=None)
     assigned_technician_name = serializers.CharField(
         source='assigned_technician.full_name',
         read_only=True,
@@ -67,15 +71,19 @@ class TicketSerializer(TenantModelSerializer):
             'id',
             'organization',
             'protocol',
+            'code',
             'customer',
+            'customer_id',
             'customer_name',
             'category',
             'type',
             'priority',
             'status',
             'assigned_team',
+            'team_id',
             'assigned_team_name',
             'assigned_technician',
+            'assigned_to_id',
             'assigned_technician_name',
             'sla_deadline',
             'is_sla_overdue',
@@ -88,7 +96,66 @@ class TicketSerializer(TenantModelSerializer):
             'created_at',
             'updated_at',
         ]
-        read_only_fields = ['id', 'protocol', 'created_by', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'protocol', 'code', 'created_by', 'created_at', 'updated_at']
+
+    def to_internal_value(self, data):
+        data_copy = data.copy() if hasattr(data, 'copy') else dict(data)
+
+        def _pop_scalar(key):
+            val = data_copy.pop(key, None)
+            if isinstance(val, list):
+                return val[0] if val else None
+            return val
+
+        customer_id = _pop_scalar('customer_id')
+        if customer_id and not data_copy.get('customer'):
+            data_copy['customer'] = customer_id
+
+        assigned_to_id = _pop_scalar('assigned_to_id')
+        if assigned_to_id and not data_copy.get('assigned_technician'):
+            data_copy['assigned_technician'] = assigned_to_id
+
+        team_id = _pop_scalar('team_id')
+        if team_id and not data_copy.get('assigned_team'):
+            data_copy['assigned_team'] = team_id
+
+        # Normalize priority (frontend sends low/medium/high/urgent)
+        raw_priority = data_copy.get('priority')
+        if isinstance(raw_priority, str) and raw_priority.strip():
+            norm_priority = raw_priority.strip().upper()
+            if norm_priority == 'URGENT':
+                norm_priority = Ticket.Priority.CRITICAL
+            data_copy['priority'] = norm_priority
+
+        # Normalize category (frontend sends installation/maintenance/repair/inspection/support/other)
+        raw_category = data_copy.get('category')
+        if isinstance(raw_category, str) and raw_category.strip():
+            norm_cat = raw_category.strip().upper()
+            if norm_cat not in Ticket.Category.values:
+                if norm_cat in ('MAINTENANCE', 'INSPECTION') and not data_copy.get('type'):
+                    data_copy['type'] = Ticket.TicketType.PREVENTIVE
+                norm_cat = Ticket.Category.GENERAL
+            data_copy['category'] = norm_cat
+
+        # Normalize status if sent in lowercase by frontend
+        raw_status = data_copy.get('status')
+        if isinstance(raw_status, str) and raw_status.strip():
+            status_map = {
+                'OPEN': Ticket.Status.OPEN,
+                'ASSIGNED': Ticket.Status.SCHEDULED,
+                'SCHEDULED': Ticket.Status.SCHEDULED,
+                'TRIAGE': Ticket.Status.TRIAGE,
+                'IN_PROGRESS': Ticket.Status.IN_PROGRESS,
+                'WAITING_PARTS': Ticket.Status.WAITING_VALIDATION,
+                'WAITING_VALIDATION': Ticket.Status.WAITING_VALIDATION,
+                'PAUSED': Ticket.Status.TRIAGE,
+                'COMPLETED': Ticket.Status.COMPLETED,
+                'CANCELLED': Ticket.Status.CANCELLED,
+            }
+            norm_status = raw_status.strip().upper()
+            data_copy['status'] = status_map.get(norm_status, norm_status)
+
+        return super().to_internal_value(data_copy)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
