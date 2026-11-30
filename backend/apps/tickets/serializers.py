@@ -119,6 +119,10 @@ class TicketSerializer(TenantModelSerializer):
         if team_id and not data_copy.get('assigned_team'):
             data_copy['assigned_team'] = team_id
 
+        scheduled_at = _pop_scalar('scheduled_at')
+        if scheduled_at and not data_copy.get('sla_deadline'):
+            data_copy['sla_deadline'] = scheduled_at
+
         # Normalize priority (frontend sends low/medium/high/urgent)
         raw_priority = data_copy.get('priority')
         if isinstance(raw_priority, str) and raw_priority.strip():
@@ -213,6 +217,30 @@ class TicketSerializer(TenantModelSerializer):
         }
         rep['priority'] = priority_out.get(instance.priority, str(instance.priority).lower())
         rep['status'] = status_out.get(instance.status, str(instance.status).lower())
+
+        # Expose scheduled_at (from linked schedule or sla_deadline) and completed_at
+        scheduled_at_val = None
+        if instance.sla_deadline:
+            scheduled_at_val = instance.sla_deadline.isoformat()
+        rep['scheduled_at'] = scheduled_at_val
+
+        completed_at_val = None
+        if instance.status == Ticket.Status.COMPLETED:
+            completed_entry = (
+                TicketHistory.objects.filter(
+                    ticket=instance,
+                    field_changed='status',
+                    new_value=Ticket.Status.COMPLETED,
+                )
+                .order_by('-created_at')
+                .first()
+            )
+            completed_at_val = (
+                completed_entry.created_at.isoformat()
+                if completed_entry
+                else instance.updated_at.isoformat()
+            )
+        rep['completed_at'] = completed_at_val
         return rep
 
     def validate(self, attrs):
