@@ -87,7 +87,8 @@ class TestApiEndpoints:
             'notes': 'Movido para triagem'
         })
         assert trans_res.status_code == status.HTTP_200_OK
-        assert trans_res.data['status'] == Ticket.Status.TRIAGE
+        assert trans_res.data['status'] == 'assigned'
+        assert Ticket.objects.get(id=ticket_id).status == Ticket.Status.TRIAGE
 
         # Histórico gerado
         hist_res = self.client.get(f'/api/v1/tickets/{ticket_id}/history/')

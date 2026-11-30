@@ -178,11 +178,8 @@ class RegisterSerializer(serializers.ModelSerializer):
         required=False,
         style={'input_type': 'password'},
     )
-    organization = serializers.PrimaryKeyRelatedField(
-        queryset=Organization.objects.filter(is_active=True),
-        required=False,
-        allow_null=True,
-    )
+    organization = serializers.PrimaryKeyRelatedField(read_only=True)
+    role = serializers.CharField(read_only=True)
     organization_name = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=255)
     organization_cnpj = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=18)
 
