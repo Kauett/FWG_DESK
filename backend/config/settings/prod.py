@@ -77,6 +77,12 @@ if USE_S3:
         'BACKEND': 'storages.backends.s3.S3Storage',
     }
 
+# --- API Docs (restricted in production) ---------------------------------------
+SPECTACULAR_SETTINGS = {
+    **SPECTACULAR_SETTINGS,  # noqa: F405
+    'SERVE_PERMISSIONS': ['rest_framework.permissions.IsAdminUser'],
+}
+
 # --- Celery --------------------------------------------------------------------
 # There is no Celery worker/Redis on Vercel. Run tasks inline unless a broker
 # is explicitly configured.
