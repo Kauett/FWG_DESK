@@ -1,10 +1,12 @@
 """
 Views for LGPD DataSubjectRequest, ConsentRecord, PrivacyIncident, and Titular Self-Service.
 """
+from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -16,6 +18,7 @@ from apps.core.views import TenantViewSetMixin
 from .models import ConsentRecord, DataSubjectRequest, PrivacyIncident
 from .serializers import (
     ConsentRecordSerializer,
+    CorrectionResolutionSerializer,
     DataSubjectRequestSerializer,
     PrivacyIncidentSerializer,
     SelfServiceDSRSerializer,
@@ -36,7 +39,7 @@ from .services import (
     destroy=extend_schema(tags=['Privacy'], summary='Remover solicitação de titular (soft delete)'),
 )
 class DataSubjectRequestViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
-    """ViewSet for LGPD data subject requests (DSR) with executable fulfillment actions."""
+    """Gerencia solicitações LGPD. A conclusão só ocorre por ações específicas."""
 
     queryset = DataSubjectRequest.objects.select_related('organization', 'handled_by').all()
     serializer_class = DataSubjectRequestSerializer
@@ -46,13 +49,8 @@ class DataSubjectRequestViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
     ordering_fields = ['due_date', 'created_at', 'status']
 
     def perform_update(self, serializer):
-        status_val = serializer.validated_data.get('status')
-        extra = {}
-        if status_val == DataSubjectRequest.Status.COMPLETED:
-            extra['completed_at'] = timezone.now()
-            if not serializer.validated_data.get('handled_by'):
-                extra['handled_by'] = self.request.user
-        serializer.save(**extra)
+        # O serializer rejeita status, completed_at, handled_by e response_notes.
+        serializer.save()
 
     @extend_schema(
         tags=['Privacy'],
@@ -60,10 +58,27 @@ class DataSubjectRequestViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
         request=None,
     )
     @action(detail=True, methods=['post'], url_path='execute')
+    @transaction.atomic
     def execute(self, request, pk=None):
-        dsr = self.get_object()
+        # Recarrega com lock para impedir duas execuções concorrentes da mesma solicitação.
+        dsr = DataSubjectRequest.objects.select_for_update().get(pk=self.get_object().pk)
+        if dsr.status == DataSubjectRequest.Status.COMPLETED:
+            return Response(
+                {'detail': 'Esta solicitação já foi concluída.'},
+                status=status.HTTP_409_CONFLICT,
+            )
+
         org = dsr.organization
-        result_payload = {}
+        if dsr.request_type == DataSubjectRequest.RequestType.CORRECTION:
+            return Response(
+                {
+                    'detail': (
+                        'A correção deve ser realizada primeiro no cadastro de origem. '
+                        'Depois, confirme pelo endpoint confirm-correction informando a evidência.'
+                    )
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
 
         if dsr.request_type in (
             DataSubjectRequest.RequestType.ACCESS,
@@ -71,13 +86,13 @@ class DataSubjectRequestViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
             DataSubjectRequest.RequestType.INFORMATION,
         ):
             result_payload = export_subject_data(org, dsr.requester_email)
-            dsr.response_notes = (
+            response_notes = (
                 f'Exportação estruturada gerada em {result_payload["generated_at"]} '
-                f'(Art. 18/19 LGPD).'
+                '(Art. 18/19 LGPD).'
             )
         elif dsr.request_type == DataSubjectRequest.RequestType.DELETION:
             result_payload = anonymize_subject_data(org, dsr.requester_email, actor=request.user)
-            dsr.response_notes = (
+            response_notes = (
                 f'Anonimização executada: {result_payload["anonymized_users"]} usuário(s), '
                 f'{result_payload["anonymized_customers"]} cliente(s), '
                 f'{result_payload["revoked_consents"]} consentimento(s) revogado(s).'
@@ -85,23 +100,54 @@ class DataSubjectRequestViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
         elif dsr.request_type == DataSubjectRequest.RequestType.REVOCATION:
             revoked = revoke_subject_consents(org, dsr.requester_email)
             result_payload = {'revoked_consents': revoked}
-            dsr.response_notes = f'{revoked} consentimento(s) revogado(s) com sucesso.'
+            response_notes = f'{revoked} consentimento(s) revogado(s) com sucesso.'
         else:
-            result_payload = {'detail': 'Solicitação marcada para correção manual validada.'}
-            dsr.response_notes = dsr.response_notes or 'Correção revisada e concluída.'
+            raise ValidationError({'request_type': 'Tipo de solicitação não suportado para execução automática.'})
 
+        # Só persiste a conclusão depois de o serviço de atendimento retornar com sucesso.
         dsr.status = DataSubjectRequest.Status.COMPLETED
         dsr.completed_at = timezone.now()
         dsr.handled_by = request.user
+        dsr.response_notes = response_notes
         dsr.save(update_fields=['status', 'completed_at', 'handled_by', 'response_notes', 'updated_at'])
 
         return Response(
-            {
-                'request': self.get_serializer(dsr).data,
-                'execution_result': result_payload,
-            },
+            {'request': self.get_serializer(dsr).data, 'execution_result': result_payload},
             status=status.HTTP_200_OK,
         )
+
+    @extend_schema(
+        tags=['Privacy'],
+        summary='Confirmar correção manual já executada, com evidência',
+        request=CorrectionResolutionSerializer,
+    )
+    @action(detail=True, methods=['post'], url_path='confirm-correction')
+    @transaction.atomic
+    def confirm_correction(self, request, pk=None):
+        dsr = DataSubjectRequest.objects.select_for_update().get(pk=self.get_object().pk)
+        if dsr.request_type != DataSubjectRequest.RequestType.CORRECTION:
+            return Response(
+                {'detail': 'Esta ação é exclusiva para solicitações de correção.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if dsr.status == DataSubjectRequest.Status.COMPLETED:
+            return Response(
+                {'detail': 'Esta solicitação já foi concluída.'},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        serializer = CorrectionResolutionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        evidence = serializer.validated_data['evidence'].strip()
+        dsr.status = DataSubjectRequest.Status.COMPLETED
+        dsr.completed_at = timezone.now()
+        dsr.handled_by = request.user
+        dsr.response_notes = (
+            'Correção manual declarada como executada pelo responsável. '
+            f'Evidência registrada: {evidence}'
+        )
+        dsr.save(update_fields=['status', 'completed_at', 'handled_by', 'response_notes', 'updated_at'])
+        return Response({'request': self.get_serializer(dsr).data}, status=status.HTTP_200_OK)
 
 
 @extend_schema_view(
@@ -229,3 +275,4 @@ class MyDataSubjectRequestView(APIView):
             requester_email=request.user.email,
         )
         return Response(SelfServiceDSRSerializer(dsr).data, status=status.HTTP_201_CREATED)
+"
