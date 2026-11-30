@@ -117,6 +117,52 @@ class ScheduleSerializer(TenantModelSerializer):
 
         return attrs
 
+    def to_representation(self, instance):
+        rep = super().to_representation(instance)
+        ticket = instance.ticket
+        customer = ticket.customer if ticket else None
+
+        rep['title'] = (ticket.title or ticket.protocol) if ticket else 'Agendamento'
+        rep['description'] = instance.notes or (ticket.description if ticket else '')
+        rep['start_time'] = instance.start_datetime.isoformat() if instance.start_datetime else None
+        rep['end_time'] = instance.end_datetime.isoformat() if instance.end_datetime else None
+        rep['ticket_id'] = str(ticket.id) if ticket else None
+        rep['ticket'] = (
+            {
+                'id': str(ticket.id),
+                'code': ticket.protocol,
+                'title': ticket.title,
+            }
+            if ticket
+            else None
+        )
+        rep['technician_id'] = str(instance.technician_id) if instance.technician_id else None
+        rep['technician'] = (
+            {
+                'id': str(instance.technician.id),
+                'name': instance.technician.full_name,
+                'email': instance.technician.email,
+            }
+            if instance.technician_id and instance.technician
+            else None
+        )
+        location_parts = (
+            [customer.address, customer.city, customer.state] if customer else []
+        )
+        rep['location'] = ', '.join(p for p in location_parts if p) or (
+            customer.name if customer else ''
+        )
+        status_map = {
+            Schedule.Status.SCHEDULED: 'scheduled',
+            Schedule.Status.CONFIRMED: 'confirmed',
+            Schedule.Status.IN_PROGRESS: 'in_progress',
+            Schedule.Status.COMPLETED: 'completed',
+            Schedule.Status.CANCELLED: 'cancelled',
+            Schedule.Status.RESCHEDULED: 'scheduled',
+        }
+        rep['status'] = status_map.get(instance.status, str(instance.status).lower())
+        return rep
+
 
 class ScheduleConflictCheckSerializer(serializers.Serializer):
     """Query/response schema for pre-checking scheduling conflicts."""

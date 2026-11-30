@@ -164,6 +164,27 @@ class TicketViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
             notes='Chamado aberto.',
         )
 
+        # Auto-create a Schedule entry when a ticket is opened with scheduled_at
+        if self.request.data.get('scheduled_at') and ticket.sla_deadline:
+            tech = ticket.assigned_technician or (user if user and user.is_authenticated else None)
+            if tech is not None:
+                try:
+                    from datetime import timedelta
+                    from apps.scheduling.models import Schedule
+
+                    Schedule.objects.create(
+                        organization=ticket.organization,
+                        ticket=ticket,
+                        team=ticket.assigned_team,
+                        technician=tech,
+                        start_datetime=ticket.sla_deadline,
+                        end_datetime=ticket.sla_deadline + timedelta(hours=1),
+                        status=Schedule.Status.SCHEDULED,
+                        notes=ticket.title or '',
+                    )
+                except Exception:
+                    pass
+
     def perform_update(self, serializer):
         instance = self.get_object()
         old_values = {field: getattr(instance, field) for field in self.TRACKED_FIELDS}
@@ -213,6 +234,22 @@ class TicketViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
                 new_value=new_status,
                 notes=notes,
             )
+            if new_status in (Ticket.Status.COMPLETED, Ticket.Status.CANCELLED):
+                try:
+                    from apps.scheduling.models import Schedule
+
+                    target_sched_status = (
+                        Schedule.Status.COMPLETED
+                        if new_status == Ticket.Status.COMPLETED
+                        else Schedule.Status.CANCELLED
+                    )
+                    Schedule.all_objects.filter(
+                        ticket=ticket,
+                        is_deleted=False,
+                        status__in=Schedule.ACTIVE_STATUSES,
+                    ).update(status=target_sched_status)
+                except Exception:
+                    pass
 
         return Response(TicketSerializer(ticket, context={'request': request}).data)
 
@@ -254,6 +291,22 @@ class TicketViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
                 new_value=new_status,
                 notes=notes,
             )
+            if new_status in (Ticket.Status.COMPLETED, Ticket.Status.CANCELLED):
+                try:
+                    from apps.scheduling.models import Schedule
+
+                    target_sched_status = (
+                        Schedule.Status.COMPLETED
+                        if new_status == Ticket.Status.COMPLETED
+                        else Schedule.Status.CANCELLED
+                    )
+                    Schedule.all_objects.filter(
+                        ticket=ticket,
+                        is_deleted=False,
+                        status__in=Schedule.ACTIVE_STATUSES,
+                    ).update(status=target_sched_status)
+                except Exception:
+                    pass
 
         return Response(TicketSerializer(ticket, context={'request': request}).data)
 

@@ -30,6 +30,7 @@ class ScheduleFilter(django_filters.FilterSet):
     end_after = django_filters.DateTimeFilter(field_name='end_datetime', lookup_expr='gte')
     end_before = django_filters.DateTimeFilter(field_name='end_datetime', lookup_expr='lte')
     date = django_filters.DateFilter(field_name='start_datetime', lookup_expr='date')
+    technician_id = django_filters.UUIDFilter(field_name='technician_id')
 
     class Meta:
         model = Schedule
