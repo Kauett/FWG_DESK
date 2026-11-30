@@ -37,7 +37,26 @@ class DataSubjectRequestSerializer(TenantModelSerializer):
             'created_at',
             'updated_at',
         ]
-        read_only_fields = ['id', 'created_at', 'updated_at']
+        read_only_fields = [
+            'id',
+            'status',
+            'completed_at',
+            'handled_by',
+            'handled_by_name',
+            'response_notes',
+            'created_at',
+            'updated_at',
+        ]
+
+    def to_internal_value(self, data):
+        protected_fields = {'status', 'completed_at', 'handled_by', 'response_notes'}
+        attempted = protected_fields.intersection(data.keys())
+        if attempted:
+            raise serializers.ValidationError({
+                field: 'Este campo é controlado pelas ações específicas do fluxo LGPD.'
+                for field in sorted(attempted)
+            })
+        return super().to_internal_value(data)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -48,6 +67,22 @@ class DataSubjectRequestSerializer(TenantModelSerializer):
                 {'handled_by': 'Responsável pertence a outra organização.'}
             )
         return attrs
+
+
+class CorrectionResolutionSerializer(serializers.Serializer):
+    """Evidence required to confirm a correction performed outside this endpoint."""
+
+    evidence = serializers.CharField(
+        min_length=10,
+        max_length=2000,
+        trim_whitespace=True,
+        help_text='Descreva a alteração realizada e informe referência verificável (ex.: ID do registro/ticket).',
+    )
+
+    def validate_evidence(self, value):
+        if len(value.strip()) < 10:
+            raise serializers.ValidationError('Informe uma evidência concreta da correção realizada.')
+        return value.strip()
 
 
 class SelfServiceDSRSerializer(serializers.ModelSerializer):
@@ -156,3 +191,4 @@ class PrivacyIncidentSerializer(TenantModelSerializer):
         if not isinstance(value, list):
             raise serializers.ValidationError('Informe uma lista JSON para categorias afetadas.')
         return value
+"
