@@ -63,6 +63,60 @@ class Integration(OrganizationMixin, TimeStampedModel):
         return f'{self.get_provider_display()} ({self.status})'
 
 
+
+class WhatsAppConnection(OrganizationMixin, TimeStampedModel):
+    """Individual Meta WhatsApp Cloud API connection owned by an organization user."""
+
+    class Status(models.TextChoices):
+        PENDING = 'PENDING', 'Aguardando autorização'
+        CONNECTED = 'CONNECTED', 'Conectado'
+        DISCONNECTED = 'DISCONNECTED', 'Desconectado'
+        ERROR = 'ERROR', 'Erro'
+        REAUTH_REQUIRED = 'REAUTH_REQUIRED', 'Reautorização necessária'
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='whatsapp_connections',
+        verbose_name='Técnico responsável',
+    )
+    waba_id = models.CharField(max_length=64, blank=True, default='', verbose_name='WhatsApp Business Account ID')
+    phone_number_id = models.CharField(max_length=64, blank=True, default='', verbose_name='Phone Number ID')
+    display_phone_number = models.CharField(max_length=32, blank=True, default='', verbose_name='Número exibido')
+    verified_name = models.CharField(max_length=255, blank=True, default='', verbose_name='Nome verificado')
+    meta_business_id = models.CharField(max_length=64, blank=True, default='', verbose_name='Meta Business ID')
+    meta_user_id = models.CharField(max_length=128, blank=True, default='', verbose_name='Meta User ID')
+    access_token_encrypted = models.TextField(blank=True, default='', verbose_name='Token de acesso cifrado')
+    token_expires_at = models.DateTimeField(null=True, blank=True, verbose_name='Expiração do token')
+    status = models.CharField(
+        max_length=24,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+        verbose_name='Status',
+    )
+    connected_at = models.DateTimeField(null=True, blank=True, verbose_name='Conectado em')
+    last_error = models.TextField(blank=True, default='', verbose_name='Último erro')
+    metadata = models.JSONField(default=dict, blank=True, verbose_name='Metadados não sensíveis')
+
+    class Meta(TimeStampedModel.Meta):
+        verbose_name = 'Conexão WhatsApp'
+        verbose_name_plural = 'Conexões WhatsApp'
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['phone_number_id'],
+                condition=Q(is_deleted=False) & ~Q(phone_number_id=''),
+                name='unique_active_whatsapp_phone_number_id',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['organization', 'user', 'status'], name='wa_conn_org_user_status_idx'),
+        ]
+
+    def __str__(self) -> str:
+        return f'{self.display_phone_number or self.phone_number_id or self.user} ({self.status})'
+
 class GoogleAccount(OrganizationMixin, TimeStampedModel):
     """OAuth 2.0 Google Calendar connection (central org calendar or per-technician)."""
 
