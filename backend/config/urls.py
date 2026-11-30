@@ -27,6 +27,7 @@ api_v1_patterns = [
     path('teams/', include('apps.teams.urls')),
     path('vehicles/', include('apps.vehicles.urls')),
     path('scheduling/', include('apps.scheduling.urls')),
+    path('schedules/', include('apps.scheduling.urls')),
     path('service-orders/', include('apps.service_orders.urls')),
     path('notifications/', include('apps.notifications.urls')),
     path('audit/', include('apps.audit.urls')),

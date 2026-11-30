@@ -189,6 +189,47 @@ class TicketViewSet(TenantViewSetMixin, viewsets.ModelViewSet):
 
     @extend_schema(
         tags=['Tickets'],
+        summary='Atualizar status do chamado (compatível com frontend)',
+        responses={200: TicketSerializer},
+    )
+    @action(detail=True, methods=['patch', 'post'], url_path='status')
+    def update_status(self, request, pk=None):
+        ticket = self.get_object()
+        raw_status = str(request.data.get('status') or '').strip().upper()
+        notes = str(request.data.get('notes') or '').strip()
+
+        status_map = {
+            'OPEN': Ticket.Status.OPEN,
+            'ASSIGNED': Ticket.Status.SCHEDULED,
+            'SCHEDULED': Ticket.Status.SCHEDULED,
+            'TRIAGE': Ticket.Status.TRIAGE,
+            'IN_PROGRESS': Ticket.Status.IN_PROGRESS,
+            'WAITING_PARTS': Ticket.Status.WAITING_VALIDATION,
+            'WAITING_VALIDATION': Ticket.Status.WAITING_VALIDATION,
+            'PAUSED': Ticket.Status.TRIAGE,
+            'COMPLETED': Ticket.Status.COMPLETED,
+            'CANCELLED': Ticket.Status.CANCELLED,
+        }
+        new_status = status_map.get(raw_status)
+        if not new_status:
+            raise BusinessRuleException(f'Status inválido: {raw_status or "(vazio)"}.')
+
+        old_status = ticket.status
+        if old_status != new_status:
+            ticket.status = new_status
+            ticket.save(update_fields=['status', 'updated_at'])
+            self._record_history(
+                ticket=ticket,
+                field_changed='status',
+                old_value=old_status,
+                new_value=new_status,
+                notes=notes,
+            )
+
+        return Response(TicketSerializer(ticket, context={'request': request}).data)
+
+    @extend_schema(
+        tags=['Tickets'],
         summary='Atribuir equipe e/ou técnico ao chamado',
         request=TicketAssignSerializer,
         responses={200: TicketSerializer},

@@ -157,6 +157,64 @@ class TicketSerializer(TenantModelSerializer):
 
         return super().to_internal_value(data_copy)
 
+    def to_representation(self, instance):
+        rep = super().to_representation(instance)
+
+        if instance.customer_id and instance.customer:
+            c = instance.customer
+            rep['customer'] = {
+                'id': str(c.id),
+                'name': c.name,
+                'document': c.cnpj,
+                'cnpj': c.cnpj,
+                'phone': c.phone,
+                'email': c.email,
+                'address': c.address,
+                'city': c.city,
+                'state': c.state,
+            }
+        else:
+            rep['customer'] = None
+
+        if instance.assigned_team_id and instance.assigned_team:
+            t = instance.assigned_team
+            rep['team'] = {
+                'id': str(t.id),
+                'name': t.name,
+            }
+        else:
+            rep['team'] = None
+
+        if instance.assigned_technician_id and instance.assigned_technician:
+            u = instance.assigned_technician
+            rep['assigned_to'] = {
+                'id': str(u.id),
+                'name': u.full_name,
+                'email': u.email,
+                'phone': u.phone,
+            }
+        else:
+            rep['assigned_to'] = None
+
+        priority_out = {
+            Ticket.Priority.LOW: 'low',
+            Ticket.Priority.MEDIUM: 'medium',
+            Ticket.Priority.HIGH: 'high',
+            Ticket.Priority.CRITICAL: 'urgent',
+        }
+        status_out = {
+            Ticket.Status.OPEN: 'open',
+            Ticket.Status.TRIAGE: 'assigned',
+            Ticket.Status.SCHEDULED: 'assigned',
+            Ticket.Status.IN_PROGRESS: 'in_progress',
+            Ticket.Status.WAITING_VALIDATION: 'waiting_parts',
+            Ticket.Status.COMPLETED: 'completed',
+            Ticket.Status.CANCELLED: 'cancelled',
+        }
+        rep['priority'] = priority_out.get(instance.priority, str(instance.priority).lower())
+        rep['status'] = status_out.get(instance.status, str(instance.status).lower())
+        return rep
+
     def validate(self, attrs):
         attrs = super().validate(attrs)
         org = self.get_target_organization(attrs)
