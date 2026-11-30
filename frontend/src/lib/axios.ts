@@ -112,13 +112,14 @@ api.interceptors.response.use(
 
     try {
       const refreshResponse = await axios.post(`${API_BASE_URL}/auth/refresh/`, {
+        refresh: storedTokens.refresh_token,
         refresh_token: storedTokens.refresh_token,
       });
 
       const payload = refreshResponse.data?.data ?? refreshResponse.data;
       const newTokens: AuthTokens = {
-        access_token: payload.access_token,
-        refresh_token: payload.refresh_token || storedTokens.refresh_token,
+        access_token: payload.access_token || payload.access,
+        refresh_token: payload.refresh_token || payload.refresh || storedTokens.refresh_token,
         token_type: payload.token_type || 'Bearer',
         expires_in: payload.expires_in,
       };

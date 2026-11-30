@@ -82,7 +82,9 @@ export function SettingsPage() {
             <div className="flex justify-between">
               <span className="text-muted-foreground">Nome da Empresa</span>
               <span className="font-semibold text-foreground">
-                {user?.organization?.name || 'FWG Tecnologia e Segurança'}
+                {(user as { organization_name?: string } | null)?.organization_name ||
+                  user?.organization?.name ||
+                  'FWG Tecnologia e Segurança'}
               </span>
             </div>
             {user?.organization?.document && (

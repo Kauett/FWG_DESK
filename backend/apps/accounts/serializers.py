@@ -102,11 +102,15 @@ class UserCreateUpdateSerializer(TenantModelSerializer):
             and actor.is_authenticated
             and not actor.is_superuser
             and actor.role != User.Role.ADMIN
-            and target_role == User.Role.ADMIN
         ):
-            raise serializers.ValidationError(
-                {'role': 'Apenas administradores podem atribuir o perfil de administrador.'}
-            )
+            if self.instance is not None and self.instance.role == User.Role.ADMIN:
+                raise serializers.ValidationError(
+                    'Apenas administradores podem alterar contas de administrador.'
+                )
+            if target_role == User.Role.ADMIN:
+                raise serializers.ValidationError(
+                    {'role': 'Apenas administradores podem atribuir o perfil de administrador.'}
+                )
         return attrs
 
     def create(self, validated_data):
@@ -198,7 +202,7 @@ class RegisterSerializer(serializers.ModelSerializer):
             'organization_name',
             'organization_cnpj',
         ]
-        read_only_fields = ['id']
+        read_only_fields = ['id', 'role', 'organization']
 
     def validate_email(self, value):
         normalized = value.strip().lower()

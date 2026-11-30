@@ -139,7 +139,9 @@ export function AdminLayout() {
             {!collapsed && (
               <div className="min-w-0">
                 <span className="block truncate text-[11px] font-medium text-muted-foreground">
-                  {user?.organization?.name || 'Service Desk'}
+                  {(user as { organization_name?: string } | null)?.organization_name ||
+                    user?.organization?.name ||
+                    'Service Desk'}
                 </span>
               </div>
             )}

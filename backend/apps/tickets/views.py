@@ -34,6 +34,8 @@ class TicketFilter(django_filters.FilterSet):
     sla_overdue = django_filters.BooleanFilter(method='filter_sla_overdue')
     protocol = django_filters.CharFilter(field_name='protocol', lookup_expr='icontains')
     assigned_to_id = django_filters.UUIDFilter(field_name='assigned_technician_id')
+    status = django_filters.CharFilter(method='filter_status')
+    priority = django_filters.CharFilter(method='filter_priority')
 
     class Meta:
         model = Ticket
@@ -47,6 +49,32 @@ class TicketFilter(django_filters.FilterSet):
             'assigned_technician',
             'protocol',
         ]
+
+    def filter_status(self, queryset, name, value):
+        if not value:
+            return queryset
+        norm = str(value).strip().upper()
+        status_groups = {
+            'OPEN': [Ticket.Status.OPEN],
+            'ASSIGNED': [Ticket.Status.TRIAGE, Ticket.Status.SCHEDULED],
+            'TRIAGE': [Ticket.Status.TRIAGE],
+            'SCHEDULED': [Ticket.Status.SCHEDULED],
+            'IN_PROGRESS': [Ticket.Status.IN_PROGRESS],
+            'WAITING_PARTS': [Ticket.Status.WAITING_VALIDATION],
+            'WAITING_VALIDATION': [Ticket.Status.WAITING_VALIDATION],
+            'PAUSED': [Ticket.Status.TRIAGE],
+            'COMPLETED': [Ticket.Status.COMPLETED],
+            'CANCELLED': [Ticket.Status.CANCELLED],
+        }
+        return queryset.filter(status__in=status_groups.get(norm, [norm]))
+
+    def filter_priority(self, queryset, name, value):
+        if not value:
+            return queryset
+        norm = str(value).strip().upper()
+        if norm == 'URGENT':
+            norm = Ticket.Priority.CRITICAL
+        return queryset.filter(priority=norm)
 
     def filter_sla_overdue(self, queryset, name, value):
         now = timezone.now()

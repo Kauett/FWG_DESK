@@ -46,7 +46,10 @@ export function DashboardPage() {
   const tickets = React.useMemo(() => ticketsResponse?.data ?? [], [ticketsResponse]);
 
   const metrics = React.useMemo(() => {
-    const total = ticketsResponse?.pagination?.total ?? tickets.length;
+    const rawResp = ticketsResponse as
+      | { pagination?: { total?: number }; meta?: { total?: number }; count?: number }
+      | undefined;
+    const total = rawResp?.pagination?.total ?? rawResp?.meta?.total ?? rawResp?.count ?? tickets.length;
     const open = tickets.filter(
       (t) => t.status === TicketStatus.OPEN || t.status === TicketStatus.ASSIGNED,
     ).length;

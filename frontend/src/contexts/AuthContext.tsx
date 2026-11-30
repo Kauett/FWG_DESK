@@ -95,8 +95,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       const payload = response.data?.data ?? response.data;
       const nextTokens: AuthTokens = {
-        access_token: payload.access_token,
-        refresh_token: payload.refresh_token || currentTokens.refresh_token,
+        access_token: payload.access_token || payload.access,
+        refresh_token: payload.refresh_token || payload.refresh || currentTokens.refresh_token,
         token_type: payload.token_type || 'Bearer',
         expires_in: payload.expires_in,
       };

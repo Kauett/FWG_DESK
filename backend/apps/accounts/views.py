@@ -32,6 +32,7 @@ class LoginView(TokenObtainPairView):
     """Authenticate with email and password to obtain access and refresh JWT tokens."""
 
     permission_classes = [AllowAny]
+    throttle_scope = 'auth'
     serializer_class = CustomTokenObtainPairSerializer
 
 
@@ -86,6 +87,7 @@ class RegisterView(generics.CreateAPIView):
     """Register a new user account and immediately issue JWT tokens."""
 
     permission_classes = [AllowAny]
+    throttle_scope = 'auth'
     serializer_class = RegisterSerializer
 
     def create(self, request, *args, **kwargs):
