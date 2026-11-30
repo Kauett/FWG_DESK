@@ -85,6 +85,9 @@ export function IntegrationsSettingsPanel() {
   const [calendarId, setCalendarId] = React.useState('primary');
   const [syncMode, setSyncMode] = React.useState('central_and_technician');
   const [googleClientId, setGoogleClientId] = React.useState('');
+  const [googleClientSecret, setGoogleClientSecret] = React.useState('');
+  const oauthHandledRef = React.useRef(false);
+  const oauthRedirectUri = `${window.location.origin}/settings`;
 
   // WhatsApp Cloud form state
   const [phoneNumberId, setPhoneNumberId] = React.useState('');
@@ -119,10 +122,49 @@ export function IntegrationsSettingsPanel() {
 
   React.useEffect(() => {
     if (googleIntegration) {
-      setCalendarId(googleIntegration.config?.calendar_id || 'primary');
+      const cfgCalId = googleIntegration.config?.calendar_id || 'primary';
+      setCalendarId(cfgCalId.endsWith('.apps.googleusercontent.com') ? 'primary' : cfgCalId);
       setSyncMode(googleIntegration.config?.sync_mode || 'central_and_technician');
+      if (googleIntegration.config?.client_id && !googleClientId) {
+        setGoogleClientId(googleIntegration.config.client_id);
+      }
     }
   }, [googleIntegration]);
+
+  // Automatically handle Google OAuth callback (?code=...)
+  React.useEffect(() => {
+    if (!googleIntegration || oauthHandledRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const oauthError = params.get('error');
+    if (oauthError) {
+      oauthHandledRef.current = true;
+      setFeedback({ type: 'error', message: `Autorização Google cancelada ou negada: ${oauthError}` });
+      window.history.replaceState({}, '', window.location.pathname);
+      return;
+    }
+    if (!code) return;
+    oauthHandledRef.current = true;
+    api
+      .post<{ ok: boolean; message: string }>(
+        `/integrations/${googleIntegration.id}/google-oauth-callback/`,
+        { code, redirect_uri: oauthRedirectUri },
+      )
+      .then((res) => {
+        setFeedback({ type: 'success', message: res.data.message });
+        void queryClient.invalidateQueries({ queryKey: ['integrations-list'] });
+        void queryClient.invalidateQueries({ queryKey: ['integrations-logs'] });
+      })
+      .catch((err) => {
+        setFeedback({
+          type: 'error',
+          message: getApiErrorMessage(err, 'Não foi possível concluir a autorização com o Google.'),
+        });
+      })
+      .finally(() => {
+        window.history.replaceState({}, '', window.location.pathname);
+      });
+  }, [googleIntegration, oauthRedirectUri, queryClient]);
 
   React.useEffect(() => {
     if (whatsappIntegration) {
@@ -156,7 +198,7 @@ export function IntegrationsSettingsPanel() {
       return res.data;
     },
     onSuccess: () => {
-      setGoogleClientId('');
+      setGoogleClientSecret('');
       setWaAccessToken('');
       setFeedback({ type: 'success', message: 'Configuração da integração salva com segurança.' });
       invalidateAll();
@@ -223,8 +265,9 @@ export function IntegrationsSettingsPanel() {
     try {
       const res = await api.get<{ authorize_url: string }>(
         `/integrations/${googleIntegration.id}/google-oauth-url/`,
+        { params: { redirect_uri: oauthRedirectUri } },
       );
-      window.open(res.data.authorize_url, '_blank', 'noopener,noreferrer');
+      window.location.href = res.data.authorize_url;
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -291,7 +334,24 @@ export function IntegrationsSettingsPanel() {
 
             <div className="space-y-3">
               <Input
-                label="ID do Calendário"
+                label="Google OAuth Client ID"
+                value={googleClientId}
+                onChange={(e) => setGoogleClientId(e.target.value)}
+                placeholder="Ex: 123456789-xxxx.apps.googleusercontent.com"
+              />
+              <Input
+                label="Google OAuth Client Secret"
+                type="password"
+                value={googleClientSecret}
+                onChange={(e) => setGoogleClientSecret(e.target.value)}
+                placeholder={
+                  googleIntegration?.has_credentials
+                    ? '•••••••••••••••• (já configurado — preencha só para trocar)'
+                    : 'GOCSPX-...'
+                }
+              />
+              <Input
+                label="ID do Calendário (use 'primary' para a agenda principal)"
                 value={calendarId}
                 onChange={(e) => setCalendarId(e.target.value)}
                 placeholder="primary"
@@ -305,17 +365,10 @@ export function IntegrationsSettingsPanel() {
                   { value: 'central_only', label: 'Apenas agenda central da organização' },
                 ]}
               />
-              <Input
-                label="Google OAuth Client ID (opcional para atualizar)"
-                type="password"
-                value={googleClientId}
-                onChange={(e) => setGoogleClientId(e.target.value)}
-                placeholder={
-                  googleIntegration?.has_credentials
-                    ? '•••••••••••••••• (já configurado)'
-                    : 'xxx.apps.googleusercontent.com'
-                }
-              />
+              <div className="rounded-xl border border-border bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
+                URI de redirecionamento autorizada no Google Cloud:{' '}
+                <code className="font-mono text-foreground select-all">{oauthRedirectUri}</code>
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-2 pt-2">
@@ -326,12 +379,17 @@ export function IntegrationsSettingsPanel() {
                 isLoading={configureMutation.isPending}
                 onClick={() => {
                   if (!googleIntegration) return;
+                  const creds: Record<string, string> = {};
+                  if (googleClientId.trim()) creds.client_id = googleClientId.trim();
+                  if (googleClientSecret.trim()) creds.client_secret = googleClientSecret.trim();
                   configureMutation.mutate({
                     id: googleIntegration.id,
-                    config: { calendar_id: calendarId.trim() || 'primary', sync_mode: syncMode },
-                    credentials: googleClientId.trim()
-                      ? { client_id: googleClientId.trim() }
-                      : undefined,
+                    config: {
+                      calendar_id: calendarId.trim() || 'primary',
+                      sync_mode: syncMode,
+                      ...(googleClientId.trim() ? { client_id: googleClientId.trim() } : {}),
+                    },
+                    credentials: Object.keys(creds).length > 0 ? creds : undefined,
                     is_enabled: true,
                   });
                 }}

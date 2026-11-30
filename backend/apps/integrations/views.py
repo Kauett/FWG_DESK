@@ -168,7 +168,41 @@ class IntegrationViewSet(
                 {'detail': 'Configure o Client ID OAuth 2.0 do Google antes de iniciar a autorização.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        return Response({'authorize_url': url, 'state': state})
+        return Response({'authorize_url': url, 'state': state, 'redirect_uri': redirect_uri})
+
+    @extend_schema(
+        tags=['Integrations'],
+        summary='Concluir callback OAuth 2.0 do Google Calendar trocando code por tokens',
+    )
+    @action(detail=True, methods=['post'], url_path='google-oauth-callback')
+    def google_oauth_callback(self, request, pk=None):
+        integration = self.get_object()
+        if integration.provider != Integration.Provider.GOOGLE_CALENDAR:
+            return Response(
+                {'detail': 'Endpoint disponível apenas para Google Calendar.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        code = (request.data.get('code') or '').strip()
+        redirect_uri = (request.data.get('redirect_uri') or '').strip()
+        if not code or not redirect_uri:
+            return Response(
+                {'detail': 'Os campos code e redirect_uri são obrigatórios.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        ok, message = GoogleCalendarService.exchange_oauth_code(
+            integration=integration,
+            code=code,
+            redirect_uri=redirect_uri,
+            user=request.user,
+        )
+        return Response(
+            {
+                'ok': ok,
+                'message': message,
+                'integration': IntegrationSerializer(integration, context={'request': request}).data,
+            },
+            status=status.HTTP_200_OK if ok else status.HTTP_400_BAD_REQUEST,
+        )
 
     @extend_schema(
         tags=['Integrations'],

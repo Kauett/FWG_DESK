@@ -17,9 +17,14 @@ type SettingsTab = 'general' | 'integrations';
 export function SettingsPage() {
   const { user } = useAuth();
   const { theme, setTheme } = useTheme();
-  const [activeTab, setActiveTab] = React.useState<SettingsTab>('general');
   const canManageIntegrations =
     user?.role === UserRole.ADMIN || user?.role === UserRole.MANAGER;
+  const [activeTab, setActiveTab] = React.useState<SettingsTab>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('code') || params.get('tab') === 'integrations'
+      ? 'integrations'
+      : 'general';
+  });
 
   const themeOptions = [
     { id: 'light' as const, label: 'Claro', icon: Sun },
