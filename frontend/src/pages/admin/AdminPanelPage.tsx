@@ -10,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   Shield,
+  Trash2,
   User as UserIcon,
   UserCheck,
   UserX,
@@ -18,6 +19,7 @@ import {
 import { useForm } from 'react-hook-form';
 import { Link } from 'react-router-dom';
 import { z } from 'zod';
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { DataTable, type DataTableColumn } from '@/components/shared/DataTable';
 import { PageHeader } from '@/components/shared/PageHeader';
 import { SearchInput } from '@/components/shared/SearchInput';
@@ -125,6 +127,8 @@ export function AdminPanelPage() {
   const [createDialogOpen, setCreateDialogOpen] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
   const [successMsg, setSuccessMsg] = React.useState<string | null>(null);
+  const [selectedUserIds, setSelectedUserIds] = React.useState<string[]>([]);
+  const [usersToDelete, setUsersToDelete] = React.useState<AdminUserRecord[]>([]);
 
   // Ticket history state
   const [historySearch, setHistorySearch] = React.useState('');
@@ -220,6 +224,53 @@ export function AdminPanelPage() {
     },
   });
 
+  const deleteUsersMutation = useMutation({
+    mutationFn: async (targets: AdminUserRecord[]) => {
+      await Promise.all(targets.map((target) => api.delete(`/users/${target.id}`)));
+    },
+    onSuccess: (_data, targets) => {
+      void queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+      void queryClient.invalidateQueries({ queryKey: ['users'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin-audit-logs'] });
+      setSelectedUserIds((prev) =>
+        prev.filter((id) => !targets.some((t) => t.id === id)),
+      );
+      setUsersToDelete([]);
+      setSuccessMsg(
+        targets.length === 1
+          ? 'Técnico/usuário excluído com sucesso.'
+          : `${targets.length} usuários excluídos com sucesso.`,
+      );
+    },
+    onError: (error) => {
+      setUsersToDelete([]);
+      setFormError(getApiErrorMessage(error, 'Não foi possível excluir o(s) usuário(s).'));
+    },
+  });
+
+  const toggleSelectUser = (userId: string) => {
+    setSelectedUserIds((prev) =>
+      prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId],
+    );
+  };
+
+  const selectableUsers = React.useMemo(
+    () => (usersQuery.data ?? []).filter((u) => u.id !== currentUser?.id),
+    [usersQuery.data, currentUser?.id],
+  );
+
+  const allSelectableChecked =
+    selectableUsers.length > 0 &&
+    selectableUsers.every((u) => selectedUserIds.includes(u.id));
+
+  const toggleSelectAll = () => {
+    if (allSelectableChecked) {
+      setSelectedUserIds([]);
+    } else {
+      setSelectedUserIds(selectableUsers.map((u) => u.id));
+    }
+  };
+
   const {
     register,
     handleSubmit,
@@ -248,6 +299,32 @@ export function AdminPanelPage() {
   };
 
   const userColumns: DataTableColumn<AdminUserRecord>[] = [
+    {
+      key: 'select',
+      header: (
+        <input
+          type="checkbox"
+          aria-label="Selecionar todos"
+          className="h-4 w-4 rounded border-border accent-primary cursor-pointer"
+          checked={allSelectableChecked}
+          disabled={selectableUsers.length === 0}
+          onChange={toggleSelectAll}
+        />
+      ) as unknown as string,
+      cell: (item) => {
+        const isSelf = item.id === currentUser?.id;
+        return (
+          <input
+            type="checkbox"
+            aria-label={`Selecionar ${item.full_name || item.email}`}
+            className="h-4 w-4 rounded border-border accent-primary cursor-pointer disabled:opacity-40"
+            checked={selectedUserIds.includes(item.id)}
+            disabled={isSelf}
+            onChange={() => toggleSelectUser(item.id)}
+          />
+        );
+      },
+    },
     {
       key: 'user',
       header: 'Usuário',
@@ -297,26 +374,40 @@ export function AdminPanelPage() {
       cell: (item) => {
         const isSelf = item.id === currentUser?.id;
         return (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={isSelf || toggleActiveMutation.isPending}
-            onClick={() => void toggleActiveMutation.mutateAsync(item)}
-            title={isSelf ? 'Você não pode desativar a própria conta' : undefined}
-          >
-            {item.is_active ? (
-              <>
-                <UserX className="h-3.5 w-3.5" />
-                Desativar
-              </>
-            ) : (
-              <>
-                <UserCheck className="h-3.5 w-3.5" />
-                Reativar
-              </>
-            )}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isSelf || toggleActiveMutation.isPending}
+              onClick={() => void toggleActiveMutation.mutateAsync(item)}
+              title={isSelf ? 'Você não pode desativar a própria conta' : undefined}
+            >
+              {item.is_active ? (
+                <>
+                  <UserX className="h-3.5 w-3.5" />
+                  Desativar
+                </>
+              ) : (
+                <>
+                  <UserCheck className="h-3.5 w-3.5" />
+                  Reativar
+                </>
+              )}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-950/50"
+              disabled={isSelf || deleteUsersMutation.isPending}
+              onClick={() => setUsersToDelete([item])}
+              title={isSelf ? 'Você não pode excluir a própria conta' : 'Excluir usuário'}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Excluir
+            </Button>
+          </div>
         );
       },
     },
@@ -517,24 +608,41 @@ export function AdminPanelPage() {
       {activeTab === 'technicians' && (
         <div className="space-y-4">
           <Card className="p-4">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="sm:col-span-2">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <div className="flex-1">
                 <SearchInput
                   value={userSearch}
                   onChange={setUserSearch}
                   placeholder="Buscar por nome, e-mail ou telefone..."
                 />
               </div>
-              <Select
-                value={roleFilter}
-                onChange={(e) => setRoleFilter(e.target.value)}
-                options={[
-                  { value: '', label: 'Todos os cargos' },
-                  { value: 'technician', label: 'Técnicos' },
-                  { value: 'manager', label: 'Gerentes' },
-                  { value: 'admin', label: 'Administradores' },
-                ]}
-              />
+              <div className="w-full sm:w-52">
+                <Select
+                  value={roleFilter}
+                  onChange={(e) => setRoleFilter(e.target.value)}
+                  options={[
+                    { value: '', label: 'Todos os cargos' },
+                    { value: 'technician', label: 'Técnicos' },
+                    { value: 'manager', label: 'Gerentes' },
+                    { value: 'admin', label: 'Administradores' },
+                  ]}
+                />
+              </div>
+              {selectedUserIds.length > 0 && (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={() => {
+                    const targets = (usersQuery.data ?? []).filter((u) =>
+                      selectedUserIds.includes(u.id),
+                    );
+                    if (targets.length > 0) setUsersToDelete(targets);
+                  }}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Excluir selecionados ({selectedUserIds.length})
+                </Button>
+              )}
             </div>
           </Card>
 
@@ -723,6 +831,31 @@ export function AdminPanelPage() {
           </form>
         </DialogContent>
       </Dialog>
+      {/* Confirm Delete Technician(s) */}
+      <ConfirmDialog
+        open={usersToDelete.length > 0}
+        onOpenChange={(open) => {
+          if (!open) setUsersToDelete([]);
+        }}
+        title={
+          usersToDelete.length === 1
+            ? 'Excluir técnico / usuário'
+            : `Excluir ${usersToDelete.length} usuários selecionados`
+        }
+        description={
+          usersToDelete.length === 1
+            ? `Tem certeza que deseja excluir "${usersToDelete[0].full_name || usersToDelete[0].email}"? Esta conta perderá o acesso ao sistema.`
+            : `Tem certeza que deseja excluir os ${usersToDelete.length} usuários selecionados? Eles perderão o acesso ao sistema.`
+        }
+        confirmLabel="Excluir"
+        variant="destructive"
+        isLoading={deleteUsersMutation.isPending}
+        onConfirm={() => {
+          if (usersToDelete.length > 0) {
+            void deleteUsersMutation.mutateAsync(usersToDelete);
+          }
+        }}
+      />
     </div>
   );
 }
