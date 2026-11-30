@@ -20,6 +20,7 @@ import {
 import { useForm } from 'react-hook-form';
 import { Link } from 'react-router-dom';
 import { z } from 'zod';
+import { LgpdAdminPanel } from '@/components/admin/LgpdAdminPanel';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { DataTable, type DataTableColumn } from '@/components/shared/DataTable';
 import { PageHeader } from '@/components/shared/PageHeader';
@@ -44,7 +45,7 @@ import { USER_ROLE_LABELS } from '@/lib/constants';
 import { cn, formatDateTime, formatPhone, getApiErrorMessage } from '@/lib/utils';
 import { UserRole, type ApiResponse } from '@/types';
 
-type AdminTab = 'technicians' | 'ticket_history' | 'audit_logs';
+type AdminTab = 'technicians' | 'ticket_history' | 'audit_logs' | 'lgpd';
 
 interface AdminUserRecord {
   id: string;
@@ -647,8 +648,12 @@ export function AdminPanelPage() {
         { id: 'technicians', label: 'Técnicos & Usuários', icon: Wrench },
         { id: 'ticket_history', label: 'Histórico de Chamados', icon: History },
         { id: 'audit_logs', label: 'Logs de Auditoria', icon: Activity },
+        { id: 'lgpd', label: 'LGPD & Privacidade', icon: Shield },
       ]
-    : [{ id: 'technicians', label: 'Técnicos & Usuários', icon: Wrench }];
+    : [
+        { id: 'technicians', label: 'Técnicos & Usuários', icon: Wrench },
+        { id: 'lgpd', label: 'LGPD & Privacidade', icon: Shield },
+      ];
 
   return (
     <div className="space-y-5 page-enter">
@@ -835,6 +840,9 @@ export function AdminPanelPage() {
           />
         </div>
       )}
+
+      {/* Tab 4: LGPD & Privacy */}
+      {activeTab === 'lgpd' && <LgpdAdminPanel isAdmin={isAdmin} />}
 
       {/* Modal: Create Technician / User */}
       <Dialog open={createDialogOpen} onOpenChange={setCreateDialogOpen}>
