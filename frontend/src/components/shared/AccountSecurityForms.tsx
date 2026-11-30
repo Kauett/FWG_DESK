@@ -9,7 +9,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
-import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/hooks/useAuth';
 import api from '@/lib/axios';
 import { formatDate, getApiErrorMessage } from '@/lib/utils';
@@ -65,7 +64,6 @@ export function AccountSecurityForms() {
   const [passwordSuccess, setPasswordSuccess] = React.useState<string | null>(null);
   const [passwordError, setPasswordError] = React.useState<string | null>(null);
   const [dsrType, setDsrType] = React.useState('ACCESS');
-  const [dsrDescription, setDsrDescription] = React.useState('');
   const [dsrMsg, setDsrMsg] = React.useState<string | null>(null);
   const [dsrErr, setDsrErr] = React.useState<string | null>(null);
   const [dsrSubmitting, setDsrSubmitting] = React.useState(false);
@@ -109,9 +107,8 @@ export function AccountSecurityForms() {
     try {
       await api.post('/privacy/my-requests/', {
         request_type: dsrType,
-        description: dsrDescription.trim(),
+        description: '',
       });
-      setDsrDescription('');
       setDsrMsg('Solicitação LGPD registrada com sucesso! Prazo legal de atendimento: até 15 dias.');
       void queryClient.invalidateQueries({ queryKey: ['my-privacy-requests'] });
     } catch (error) {
@@ -317,27 +314,18 @@ export function AccountSecurityForms() {
             </div>
           )}
 
-          <form onSubmit={handleSubmitDsr} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Select
-              label="Tipo de Solicitação"
-              value={dsrType}
-              onChange={(e) => setDsrType(e.target.value)}
-              options={DSR_TYPE_OPTIONS}
-            />
-            <div className="sm:col-span-2">
-              <Textarea
-                label="Detalhes da solicitação (opcional)"
-                rows={2}
-                value={dsrDescription}
-                onChange={(e) => setDsrDescription(e.target.value)}
-                placeholder="Descreva sua solicitação de acesso, correção, revogação ou eliminação..."
+          <form onSubmit={handleSubmitDsr} className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="flex-1">
+              <Select
+                label="Tipo de Solicitação"
+                value={dsrType}
+                onChange={(e) => setDsrType(e.target.value)}
+                options={DSR_TYPE_OPTIONS}
               />
             </div>
-            <div className="sm:col-span-3 flex justify-end">
-              <Button type="submit" size="sm" isLoading={dsrSubmitting}>
-                Enviar Solicitação LGPD
-              </Button>
-            </div>
+            <Button type="submit" isLoading={dsrSubmitting}>
+              Enviar Solicitação LGPD
+            </Button>
           </form>
 
           {(myDsrQuery.data?.length ?? 0) > 0 && (
