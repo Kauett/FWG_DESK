@@ -396,17 +396,35 @@ export function AdminPanelPage() {
     },
     {
       key: 'model',
-      header: 'Recurso',
-      cell: (item) => (
-        <div>
-          <p className="font-medium text-foreground">{item.model_name}</p>
-          {item.object_id && (
-            <p className="font-mono text-[11px] text-muted-foreground truncate max-w-[180px]">
-              {item.object_id}
-            </p>
-          )}
-        </div>
-      ),
+      header: 'Recurso / Detalhes',
+      cell: (item) => {
+        const method = typeof item.changes?.method === 'string' ? item.changes.method : '';
+        const path = typeof item.changes?.path === 'string' ? item.changes.path : '';
+        const payload =
+          item.changes?.payload && typeof item.changes.payload === 'object'
+            ? (item.changes.payload as Record<string, unknown>)
+            : null;
+        const summary = payload
+          ? Object.entries(payload)
+              .filter(([k, v]) => v !== undefined && v !== null && v !== '' && k !== 'password')
+              .slice(0, 3)
+              .map(([k, v]) => `${k}: ${typeof v === 'object' ? '...' : String(v)}`)
+              .join(' · ')
+          : '';
+        return (
+          <div className="max-w-[280px]">
+            <p className="font-medium text-foreground">{item.model_name}</p>
+            {(method || path) && (
+              <p className="font-mono text-[11px] text-muted-foreground truncate">
+                {method} {path}
+              </p>
+            )}
+            {summary && (
+              <p className="text-[11px] text-muted-foreground truncate">{summary}</p>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'user',

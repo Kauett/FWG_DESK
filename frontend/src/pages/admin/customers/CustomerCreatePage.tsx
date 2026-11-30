@@ -30,6 +30,9 @@ const customerSchema = z.object({
   state: z.string().optional(),
   complement: z.string().optional(),
   notes: z.string().optional(),
+  lgpd_accepted: z.boolean().refine((val) => val === true, {
+    message: 'Confirme a ciência de conformidade com a LGPD para salvar o cliente.',
+  }),
 });
 
 type CustomerFormValues = z.infer<typeof customerSchema>;
@@ -57,6 +60,7 @@ export function CustomerCreatePage() {
       state: '',
       complement: '',
       notes: '',
+      lgpd_accepted: false,
     },
   });
 
@@ -208,6 +212,26 @@ export function CustomerCreatePage() {
             </CardContent>
           </Card>
         </div>
+
+        <Card className="p-4">
+          <label className="flex items-start gap-2.5 cursor-pointer text-sm text-muted-foreground">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 rounded border-border accent-primary shrink-0"
+              {...register('lgpd_accepted')}
+            />
+            <span>
+              <strong className="text-foreground">Ciência LGPD (Lei nº 13.709/2018):</strong>{' '}
+              Confirmo que os dados cadastrados deste cliente serão utilizados exclusivamente para
+              prestação de serviços e atendimento técnico, em conformidade com a LGPD.
+            </span>
+          </label>
+          {errors.lgpd_accepted?.message && (
+            <p className="mt-1.5 text-xs font-medium text-red-600 dark:text-red-400">
+              {errors.lgpd_accepted.message}
+            </p>
+          )}
+        </Card>
 
         <div className="flex flex-col-reverse justify-end gap-2 sm:flex-row">
           <Button

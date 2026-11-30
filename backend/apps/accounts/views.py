@@ -93,6 +93,24 @@ class RegisterView(generics.CreateAPIView):
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
 
+        if request.data.get('lgpd_accepted') and user.organization_id:
+            try:
+                from apps.audit.middleware import get_client_ip
+                from apps.privacy.models import ConsentRecord
+
+                ConsentRecord.objects.create(
+                    organization=user.organization,
+                    user=user,
+                    subject_email=user.email,
+                    purpose='Ciência e aceite da Política de Privacidade (LGPD - Lei nº 13.709/2018)',
+                    policy_version='1.0',
+                    is_granted=True,
+                    ip_address=get_client_ip(request),
+                    metadata={'source': 'register_page'},
+                )
+            except Exception:
+                pass
+
         refresh = CustomTokenObtainPairSerializer.get_token(user)
         return Response(
             {
