@@ -1,0 +1,316 @@
+"""
+Serializers for authentication, registration, profile, and user management.
+"""
+from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.db import transaction
+from rest_framework import serializers
+from rest_framework.exceptions import AuthenticationFailed
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+
+from apps.core.serializers import TenantModelSerializer, TimeStampedModelSerializer
+from apps.organizations.models import Organization
+
+User = get_user_model()
+
+
+class UserSerializer(TimeStampedModelSerializer):
+    """Read serializer for user profiles and listings."""
+
+    full_name = serializers.CharField(read_only=True)
+    organization_name = serializers.CharField(
+        source='organization.name',
+        read_only=True,
+        default=None,
+    )
+
+    class Meta:
+        model = User
+        fields = [
+            'id',
+            'email',
+            'first_name',
+            'last_name',
+            'full_name',
+            'phone',
+            'role',
+            'organization',
+            'organization_name',
+            'is_active',
+            'avatar',
+            'last_login',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'last_login', 'created_at', 'updated_at']
+
+
+class UserCreateUpdateSerializer(TenantModelSerializer):
+    """Serializer for admins/managers to create and update users within their tenant."""
+
+    password = serializers.CharField(
+        write_only=True,
+        required=False,
+        allow_blank=False,
+        style={'input_type': 'password'},
+    )
+    full_name = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = User
+        fields = [
+            'id',
+            'email',
+            'password',
+            'first_name',
+            'last_name',
+            'full_name',
+            'phone',
+            'role',
+            'organization',
+            'is_active',
+            'avatar',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def validate_email(self, value):
+        normalized = value.strip().lower()
+        qs = User.all_objects.filter(email__iexact=normalized)
+        if self.instance is not None:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError('Já existe um usuário cadastrado com este e-mail.')
+        return normalized
+
+    def validate_password(self, value):
+        validate_password(value, self.instance)
+        return value
+
+    def validate(self, attrs):
+        if self.instance is None and not attrs.get('password'):
+            raise serializers.ValidationError({'password': 'A senha é obrigatória ao criar um usuário.'})
+
+        request = self.context.get('request')
+        actor = getattr(request, 'user', None)
+        target_role = attrs.get('role')
+        if (
+            actor
+            and actor.is_authenticated
+            and not actor.is_superuser
+            and actor.role != User.Role.ADMIN
+            and target_role == User.Role.ADMIN
+        ):
+            raise serializers.ValidationError(
+                {'role': 'Apenas administradores podem atribuir o perfil de administrador.'}
+            )
+        return attrs
+
+    def create(self, validated_data):
+        password = validated_data.pop('password')
+        return User.objects.create_user(password=password, **validated_data)
+
+    def update(self, instance, validated_data):
+        password = validated_data.pop('password', None)
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        if password:
+            instance.set_password(password)
+        instance.save()
+        return instance
+
+
+class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
+    """JWT serializer enriching token claims and returning serialized user info."""
+
+    @classmethod
+    def get_token(cls, user):
+        token = super().get_token(user)
+        token['email'] = user.email
+        token['role'] = user.role
+        token['full_name'] = user.get_full_name()
+        token['organization_id'] = str(user.organization_id) if user.organization_id else None
+        return token
+
+    def validate(self, attrs):
+        if 'email' in attrs and isinstance(attrs['email'], str):
+            attrs['email'] = attrs['email'].strip().lower()
+        data = super().validate(attrs)
+
+        if self.user.is_deleted or not self.user.is_active:
+            raise AuthenticationFailed('Conta de usuário inativa ou removida.')
+
+        org = self.user.organization
+        if org is not None and (org.is_deleted or not org.is_active):
+            raise AuthenticationFailed('A organização vinculada está inativa.')
+
+        data['user'] = UserSerializer(self.user, context=self.context).data
+        data['access_token'] = data['access']
+        data['refresh_token'] = data['refresh']
+        data['token_type'] = 'Bearer'
+        data['tokens'] = {
+            'access_token': data['access'],
+            'refresh_token': data['refresh'],
+            'token_type': 'Bearer',
+        }
+        return data
+
+
+class RegisterSerializer(serializers.ModelSerializer):
+    """Serializer for public user registration (optionally provisioning a new organization)."""
+
+    password = serializers.CharField(
+        write_only=True,
+        style={'input_type': 'password'},
+    )
+    password_confirm = serializers.CharField(
+        write_only=True,
+        required=False,
+        style={'input_type': 'password'},
+    )
+    organization = serializers.PrimaryKeyRelatedField(
+        queryset=Organization.objects.filter(is_active=True),
+        required=False,
+        allow_null=True,
+    )
+    organization_name = serializers.CharField(write_only=True, required=False, max_length=255)
+    organization_cnpj = serializers.CharField(write_only=True, required=False, max_length=18)
+
+    class Meta:
+        model = User
+        fields = [
+            'id',
+            'email',
+            'password',
+            'password_confirm',
+            'first_name',
+            'last_name',
+            'phone',
+            'role',
+            'organization',
+            'organization_name',
+            'organization_cnpj',
+        ]
+        read_only_fields = ['id']
+
+    def validate_email(self, value):
+        normalized = value.strip().lower()
+        if User.all_objects.filter(email__iexact=normalized).exists():
+            raise serializers.ValidationError('Já existe um usuário cadastrado com este e-mail.')
+        return normalized
+
+    def validate(self, attrs):
+        password = attrs.get('password')
+        password_confirm = attrs.pop('password_confirm', None)
+        if password_confirm is not None and password != password_confirm:
+            raise serializers.ValidationError({'password_confirm': 'As senhas não coincidem.'})
+        validate_password(password)
+
+        org_name = attrs.get('organization_name')
+        org_cnpj = attrs.get('organization_cnpj')
+        if bool(org_name) ^ bool(org_cnpj):
+            raise serializers.ValidationError(
+                'Para criar uma nova organização, informe organization_name e organization_cnpj.'
+            )
+        if org_cnpj and Organization.all_objects.filter(cnpj=org_cnpj).exists():
+            raise serializers.ValidationError(
+                {'organization_cnpj': 'Já existe uma organização com este CNPJ.'}
+            )
+        return attrs
+
+    @transaction.atomic
+    def create(self, validated_data):
+        org_name = validated_data.pop('organization_name', None)
+        org_cnpj = validated_data.pop('organization_cnpj', None)
+        password = validated_data.pop('password')
+
+        if org_name and org_cnpj:
+            organization = Organization.objects.create(
+                name=org_name,
+                cnpj=org_cnpj,
+            )
+            validated_data['organization'] = organization
+            validated_data['role'] = User.Role.ADMIN
+
+        return User.objects.create_user(password=password, **validated_data)
+
+
+class MeUpdateSerializer(TimeStampedModelSerializer):
+    """Serializer for the authenticated user to view and edit their own profile safely."""
+
+    full_name = serializers.CharField(read_only=True)
+    organization_name = serializers.CharField(
+        source='organization.name',
+        read_only=True,
+        default=None,
+    )
+
+    class Meta:
+        model = User
+        fields = [
+            'id',
+            'email',
+            'first_name',
+            'last_name',
+            'full_name',
+            'phone',
+            'role',
+            'organization',
+            'organization_name',
+            'is_active',
+            'avatar',
+            'last_login',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = [
+            'id',
+            'email',
+            'role',
+            'organization',
+            'is_active',
+            'last_login',
+            'created_at',
+            'updated_at',
+        ]
+
+
+class ChangePasswordSerializer(serializers.Serializer):
+    """Serializer for changing the current user's password."""
+
+    old_password = serializers.CharField(write_only=True, style={'input_type': 'password'})
+    new_password = serializers.CharField(write_only=True, style={'input_type': 'password'})
+    new_password_confirm = serializers.CharField(
+        write_only=True,
+        required=False,
+        style={'input_type': 'password'},
+    )
+
+    def validate_old_password(self, value):
+        user = self.context['request'].user
+        if not user.check_password(value):
+            raise serializers.ValidationError('Senha atual incorreta.')
+        return value
+
+    def validate(self, attrs):
+        new_password = attrs.get('new_password')
+        confirm = attrs.get('new_password_confirm')
+        if confirm is not None and new_password != confirm:
+            raise serializers.ValidationError({'new_password_confirm': 'As novas senhas não coincidem.'})
+        validate_password(new_password, self.context['request'].user)
+        return attrs
+
+
+class LogoutSerializer(serializers.Serializer):
+    """Serializer for refresh token blacklisting on logout."""
+
+    refresh = serializers.CharField(required=False)
+    refresh_token = serializers.CharField(required=False)
+
+    def validate(self, attrs):
+        token = attrs.get('refresh') or attrs.get('refresh_token')
+        if not token:
+            raise serializers.ValidationError('O campo refresh ou refresh_token é obrigatório.')
+        attrs['refresh'] = token
+        return attrs

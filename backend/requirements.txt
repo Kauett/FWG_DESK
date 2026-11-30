@@ -1,0 +1,2 @@
+# Production dependencies used by Vercel (Python runtime).
+-r requirements/prod.txt
