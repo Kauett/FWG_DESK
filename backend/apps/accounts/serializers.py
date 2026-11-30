@@ -160,6 +160,9 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
 class RegisterSerializer(serializers.ModelSerializer):
     """Serializer for public user registration (optionally provisioning a new organization)."""
 
+    name = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=300)
+    first_name = serializers.CharField(required=False, allow_blank=True, max_length=150)
+    last_name = serializers.CharField(required=False, allow_blank=True, max_length=150)
     password = serializers.CharField(
         write_only=True,
         style={'input_type': 'password'},
@@ -174,8 +177,8 @@ class RegisterSerializer(serializers.ModelSerializer):
         required=False,
         allow_null=True,
     )
-    organization_name = serializers.CharField(write_only=True, required=False, max_length=255)
-    organization_cnpj = serializers.CharField(write_only=True, required=False, max_length=18)
+    organization_name = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=255)
+    organization_cnpj = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=18)
 
     class Meta:
         model = User
@@ -184,6 +187,7 @@ class RegisterSerializer(serializers.ModelSerializer):
             'email',
             'password',
             'password_confirm',
+            'name',
             'first_name',
             'last_name',
             'phone',
@@ -201,23 +205,51 @@ class RegisterSerializer(serializers.ModelSerializer):
         return normalized
 
     def validate(self, attrs):
+        full_name = (attrs.pop('name', '') or '').strip()
+        first_name = (attrs.get('first_name') or '').strip()
+        last_name = (attrs.get('last_name') or '').strip()
+
+        if full_name and not first_name:
+            parts = full_name.split(None, 1)
+            first_name = parts[0]
+            if not last_name and len(parts) > 1:
+                last_name = parts[1]
+
+        if not first_name:
+            raise serializers.ValidationError({'first_name': 'Este campo é obrigatório.'})
+
+        attrs['first_name'] = first_name
+        attrs['last_name'] = last_name
+
         password = attrs.get('password')
         password_confirm = attrs.pop('password_confirm', None)
         if password_confirm is not None and password != password_confirm:
             raise serializers.ValidationError({'password_confirm': 'As senhas não coincidem.'})
         validate_password(password)
 
-        org_name = attrs.get('organization_name')
-        org_cnpj = attrs.get('organization_cnpj')
-        if bool(org_name) ^ bool(org_cnpj):
+        org_name = (attrs.get('organization_name') or '').strip()
+        org_cnpj = (attrs.get('organization_cnpj') or '').strip()
+        if org_cnpj and not org_name:
             raise serializers.ValidationError(
-                'Para criar uma nova organização, informe organization_name e organization_cnpj.'
+                {'organization_name': 'Informe o nome da organização ao informar o CNPJ.'}
             )
         if org_cnpj and Organization.all_objects.filter(cnpj=org_cnpj).exists():
             raise serializers.ValidationError(
                 {'organization_cnpj': 'Já existe uma organização com este CNPJ.'}
             )
+        attrs['organization_name'] = org_name
+        attrs['organization_cnpj'] = org_cnpj
         return attrs
+
+    @staticmethod
+    def _generate_placeholder_cnpj() -> str:
+        import secrets
+
+        for _ in range(20):
+            candidate = ''.join(str(secrets.randbelow(10)) for _ in range(14))
+            if not Organization.all_objects.filter(cnpj=candidate).exists():
+                return candidate
+        raise serializers.ValidationError({'organization_cnpj': 'Não foi possível gerar um identificador para a organização.'})
 
     @transaction.atomic
     def create(self, validated_data):
@@ -225,10 +257,10 @@ class RegisterSerializer(serializers.ModelSerializer):
         org_cnpj = validated_data.pop('organization_cnpj', None)
         password = validated_data.pop('password')
 
-        if org_name and org_cnpj:
+        if org_name:
             organization = Organization.objects.create(
                 name=org_name,
-                cnpj=org_cnpj,
+                cnpj=org_cnpj or self._generate_placeholder_cnpj(),
             )
             validated_data['organization'] = organization
             validated_data['role'] = User.Role.ADMIN

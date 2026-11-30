@@ -190,8 +190,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const register = useCallback(
     async (payload: RegisterPayload): Promise<User> => {
+      const trimmedName = (payload.name || '').trim();
+      const [firstName, ...restName] = trimmedName.split(/\s+/);
       const response = await api.post('/auth/register/', {
         ...payload,
+        first_name: firstName || trimmedName,
+        last_name: restName.join(' '),
         create_organization: true,
       });
       const { user: nextUser, tokens: nextTokens } = extractAuthPayload(response.data);

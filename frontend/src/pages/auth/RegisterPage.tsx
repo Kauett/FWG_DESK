@@ -22,10 +22,10 @@ const registerSchema = z
       .min(2, 'Informe o nome da sua empresa.'),
     password: z
       .string()
-      .min(6, 'A senha deve ter no mínimo 6 caracteres.'),
+      .min(8, 'A senha deve ter no mínimo 8 caracteres.'),
     confirmPassword: z
       .string()
-      .min(6, 'Confirme sua senha.'),
+      .min(8, 'Confirme sua senha.'),
   })
   .refine((data) => data.password === data.confirmPassword, {
     message: 'As senhas não coincidem.',
@@ -138,7 +138,7 @@ export function RegisterPage() {
         <Input
           label="Senha"
           type={showPassword ? 'text' : 'password'}
-          placeholder="Mínimo 6 caracteres"
+          placeholder="Mínimo 8 caracteres"
           autoComplete="new-password"
           leftIcon={<Lock className="h-4 w-4" />}
           rightIcon={
