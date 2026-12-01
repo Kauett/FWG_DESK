@@ -9,7 +9,6 @@ import {
   PowerOff,
   RefreshCw,
   Save,
-  Send,
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
@@ -89,11 +88,6 @@ export function IntegrationsSettingsPanel() {
   const oauthHandledRef = React.useRef(false);
   const oauthRedirectUri = `${window.location.origin}/settings`;
 
-  // WhatsApp Cloud form state
-  const [phoneNumberId, setPhoneNumberId] = React.useState('');
-  const [defaultTemplate, setDefaultTemplate] = React.useState('fwg_ticket_update');
-  const [waAccessToken, setWaAccessToken] = React.useState('');
-  const [testPhone, setTestPhone] = React.useState('');
 
   const integrationsQuery = useQuery<IntegrationItem[]>({
     queryKey: ['integrations-list'],
@@ -113,10 +107,6 @@ export function IntegrationsSettingsPanel() {
 
   const googleIntegration = React.useMemo(
     () => (integrationsQuery.data ?? []).find((i) => i.provider === 'GOOGLE_CALENDAR') ?? null,
-    [integrationsQuery.data],
-  );
-  const whatsappIntegration = React.useMemo(
-    () => (integrationsQuery.data ?? []).find((i) => i.provider === 'WHATSAPP_CLOUD') ?? null,
     [integrationsQuery.data],
   );
 
@@ -166,13 +156,6 @@ export function IntegrationsSettingsPanel() {
       });
   }, [googleIntegration, oauthRedirectUri, queryClient]);
 
-  React.useEffect(() => {
-    if (whatsappIntegration) {
-      setPhoneNumberId(whatsappIntegration.config?.phone_number_id || '');
-      setDefaultTemplate(whatsappIntegration.config?.default_template || 'fwg_ticket_update');
-    }
-  }, [whatsappIntegration]);
-
   const invalidateAll = () => {
     void queryClient.invalidateQueries({ queryKey: ['integrations-list'] });
     void queryClient.invalidateQueries({ queryKey: ['integrations-logs'] });
@@ -199,7 +182,6 @@ export function IntegrationsSettingsPanel() {
     },
     onSuccess: () => {
       setGoogleClientSecret('');
-      setWaAccessToken('');
       setFeedback({ type: 'success', message: 'Configuração da integração salva com segurança.' });
       invalidateAll();
     },
@@ -234,28 +216,6 @@ export function IntegrationsSettingsPanel() {
     },
     onError: (err) => {
       setFeedback({ type: 'error', message: getApiErrorMessage(err, 'Erro ao desconectar.') });
-    },
-  });
-
-  const sendTestWhatsAppMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const res = await api.post(`/integrations/${id}/send-test-whatsapp/`, {
-        recipient_phone: testPhone,
-        template_name: defaultTemplate || 'fwg_ticket_update',
-        dry_run: true,
-      });
-      return res.data;
-    },
-    onSuccess: () => {
-      setTestPhone('');
-      setFeedback({
-        type: 'success',
-        message: 'Mensagem de teste registrada (modo simulação / opt-out LGPD verificado).',
-      });
-      invalidateAll();
-    },
-    onError: (err) => {
-      setFeedback({ type: 'error', message: getApiErrorMessage(err, 'Erro ao testar envio WhatsApp.') });
     },
   });
 
@@ -435,147 +395,43 @@ export function IntegrationsSettingsPanel() {
           </CardContent>
         </Card>
 
-        {/* WhatsApp Business Cloud API Card */}
+        {/* Individual WhatsApp connection per technician */}
         <Card>
           <CardHeader>
             <div className="flex items-start justify-between gap-2">
               <div className="space-y-1">
                 <CardTitle className="flex items-center gap-2">
                   <MessageSquare className="h-4 w-4 text-primary" />
-                  WhatsApp Business (Meta Cloud API)
+                  Meu WhatsApp
                 </CardTitle>
                 <CardDescription>
-                  Notificações por templates aprovados para abertura, agendamento e conclusão de chamados (respeita opt-out LGPD).
+                  Conecte seu próprio número para utilizá-lo nas conversas e atualizações dos chamados atribuídos a você.
                 </CardDescription>
               </div>
-              {whatsappIntegration && <StatusPill status={whatsappIntegration.status} />}
+              <Badge variant="secondary">Configuração pendente</Badge>
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-              <span>
-                Última verificação:{' '}
-                <strong className="text-foreground">
-                  {whatsappIntegration?.last_sync_at
-                    ? formatDateTime(whatsappIntegration.last_sync_at)
-                    : 'Nunca'}
-                </strong>
-              </span>
-              {whatsappIntegration?.has_credentials && (
-                <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  Token cifrado salvo
-                </span>
-              )}
-            </div>
-
-            {whatsappIntegration?.last_error && (
-              <p className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-950/50 dark:text-red-300">
-                {whatsappIntegration.last_error}
+            <div className="rounded-xl border border-border bg-muted/20 p-3 text-sm">
+              <p className="font-medium text-foreground">Conexão individual por técnico</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Cada técnico terá sua própria conta, número e autorização. O FWG não solicitará a senha do WhatsApp nem exibirá tokens de acesso.
               </p>
-            )}
-
-            <div className="space-y-3">
-              <Input
-                label="Phone Number ID (Meta)"
-                value={phoneNumberId}
-                onChange={(e) => setPhoneNumberId(e.target.value)}
-                placeholder="Ex: 109876543210987"
-              />
-              <Input
-                label="Template Padrão Aprovado"
-                value={defaultTemplate}
-                onChange={(e) => setDefaultTemplate(e.target.value)}
-                placeholder="fwg_ticket_update"
-              />
-              <Input
-                label="Access Token (Meta Cloud API)"
-                type="password"
-                value={waAccessToken}
-                onChange={(e) => setWaAccessToken(e.target.value)}
-                placeholder={
-                  whatsappIntegration?.has_credentials
-                    ? '•••••••••••••••• (já configurado)'
-                    : 'EAAG...'
-                }
-              />
             </div>
 
-            <div className="flex flex-wrap gap-2 pt-2">
-              <Button
-                type="button"
-                size="sm"
-                disabled={!whatsappIntegration}
-                isLoading={configureMutation.isPending}
-                onClick={() => {
-                  if (!whatsappIntegration) return;
-                  configureMutation.mutate({
-                    id: whatsappIntegration.id,
-                    config: {
-                      phone_number_id: phoneNumberId.trim(),
-                      default_template: defaultTemplate.trim() || 'fwg_ticket_update',
-                      api_version: 'v21.0',
-                    },
-                    credentials: waAccessToken.trim()
-                      ? { access_token: waAccessToken.trim() }
-                      : undefined,
-                    is_enabled: true,
-                  });
-                }}
-              >
-                <Save className="h-3.5 w-3.5" />
-                Salvar
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" disabled>
+                <MessageSquare className="h-3.5 w-3.5" />
+                Conectar WhatsApp
               </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={!whatsappIntegration}
-                isLoading={testMutation.isPending}
-                onClick={() => whatsappIntegration && testMutation.mutate(whatsappIntegration.id)}
-              >
-                <Plug className="h-3.5 w-3.5" />
-                Testar Conexão
-              </Button>
-              {whatsappIntegration?.status === 'CONNECTED' && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="text-red-600 hover:text-red-700"
-                  disabled={disconnectMutation.isPending}
-                  onClick={() => disconnectMutation.mutate(whatsappIntegration.id)}
-                >
-                  <PowerOff className="h-3.5 w-3.5" />
-                  Desconectar
-                </Button>
-              )}
+              <span className="text-xs text-muted-foreground">
+                Disponível após configurar o aplicativo Meta e concluir o endpoint seguro de autorização.
+              </span>
             </div>
 
-            {/* Quick dry-run test */}
-            <div className="flex items-end gap-2 border-t border-border pt-3">
-              <Input
-                label="Testar envio (simulação LGPD)"
-                value={testPhone}
-                onChange={(e) => setTestPhone(e.target.value)}
-                placeholder="(11) 99999-9999"
-                containerClassName="flex-1"
-              />
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="h-10"
-                disabled={!whatsappIntegration || !testPhone.trim()}
-                isLoading={sendTestWhatsAppMutation.isPending}
-                onClick={() =>
-                  whatsappIntegration && sendTestWhatsAppMutation.mutate(whatsappIntegration.id)
-                }
-              >
-                <Send className="h-3.5 w-3.5" />
-                Enviar Teste
-              </Button>
-            </div>
+            <p className="text-xs text-muted-foreground">
+              Números pessoais do WhatsApp comum não são automaticamente compatíveis. A conexão dependerá da elegibilidade do número na plataforma oficial da Meta.
+            </p>
           </CardContent>
         </Card>
       </div>
