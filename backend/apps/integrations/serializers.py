@@ -12,6 +12,7 @@ from .models import (
     IntegrationLog,
     NotificationPreference,
     WhatsAppMessage,
+    WhatsAppConnection,
 )
 
 
@@ -72,6 +73,31 @@ class WhatsAppTestSendSerializer(serializers.Serializer):
     recipient_phone = serializers.CharField(max_length=32)
     template_name = serializers.CharField(max_length=120, default='fwg_ticket_update')
     dry_run = serializers.BooleanField(default=True, required=False)
+
+
+
+class WhatsAppConnectionSerializer(TenantModelSerializer):
+    user_name = serializers.CharField(source='user.full_name', read_only=True)
+
+    class Meta:
+        model = WhatsAppConnection
+        fields = [
+            'id',
+            'organization',
+            'user',
+            'user_name',
+            'waba_id',
+            'phone_number_id',
+            'display_phone_number',
+            'verified_name',
+            'status',
+            'connected_at',
+            'token_expires_at',
+            'last_error',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = fields
 
 
 class GoogleAccountSerializer(TenantModelSerializer):

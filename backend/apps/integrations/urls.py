@@ -9,10 +9,12 @@ from .views import (
     IntegrationViewSet,
     NotificationPreferenceViewSet,
     WhatsAppMessageViewSet,
+    WhatsAppConnectionViewSet,
 )
 
 router = DefaultRouter()
 router.register(r'logs', IntegrationLogViewSet, basename='integration-log')
+router.register(r'whatsapp-connections', WhatsAppConnectionViewSet, basename='whatsapp-connection')
 router.register(r'whatsapp-messages', WhatsAppMessageViewSet, basename='whatsapp-message')
 router.register(r'preferences', NotificationPreferenceViewSet, basename='notification-preference')
 router.register(r'', IntegrationViewSet, basename='integration')
